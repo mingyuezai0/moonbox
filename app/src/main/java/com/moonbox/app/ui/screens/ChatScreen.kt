@@ -1,0 +1,484 @@
+package com.moonbox.app.ui.screens
+
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import androidx.compose.animation.*
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.moonbox.app.ai.ChatEngine
+import com.moonbox.app.data.ChatMessage
+import com.moonbox.app.data.Repository
+import com.moonbox.app.ui.MbIcons
+import com.moonbox.app.util.AvatarView
+import com.moonbox.app.util.ImageUtil
+import kotlinx.coroutines.launch
+import java.util.Calendar
+
+private const val FIVE_MIN = 5 * 60 * 1000L
+
+fun formatTime(ts: Long): String {
+    val now = Calendar.getInstance()
+    val t = Calendar.getInstance().apply { timeInMillis = ts }
+    val hm = String.format("%02d:%02d", t.get(Calendar.HOUR_OF_DAY), t.get(Calendar.MINUTE))
+    if (now.get(Calendar.YEAR) == t.get(Calendar.YEAR) && now.get(Calendar.DAY_OF_YEAR) == t.get(Calendar.DAY_OF_YEAR)) return hm
+    val y = Calendar.getInstance().apply { add(Calendar.DAY_OF_YEAR, -1) }
+    if (y.get(Calendar.YEAR) == t.get(Calendar.YEAR) && y.get(Calendar.DAY_OF_YEAR) == t.get(Calendar.DAY_OF_YEAR)) return "昨天 $hm"
+    return String.format("%d月%d日 %s", t.get(Calendar.MONTH) + 1, t.get(Calendar.DAY_OF_MONTH), hm)
+}
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
+@Composable
+fun ChatScreen(
+    repo: Repository, convId: Long,
+    onBack: () -> Unit, onOpenSettings: () -> Unit, animOn: Boolean, onChanged: () -> Unit
+) {
+    var tick by remember { mutableStateOf(0) }
+    val conv = remember(convId, tick) { repo.conversation(convId) }
+    var messages by remember(convId) { mutableStateOf(repo.messages(convId)) }
+    var input by remember { mutableStateOf("") }
+    var sending by remember { mutableStateOf(false) }
+    var errMsg by remember { mutableStateOf<String?>(null) }
+    var moreOpen by remember { mutableStateOf(false) }
+    var actionMsg by remember { mutableStateOf<ChatMessage?>(null) }
+    var quote by remember { mutableStateOf<ChatMessage?>(null) }
+    var streamText by remember { mutableStateOf("") }
+    var showReFriend by remember { mutableStateOf(false) }
+    var reFriendMsg by remember { mutableStateOf<String?>(null) }
+    val listState = rememberLazyListState()
+    val scope = rememberCoroutineScope()
+    val ctx = LocalContext.current
+    val dur = if (animOn) 200 else 0
+    val isGroup = conv?.isGroup == true
+    val bgBmp = remember(conv?.chatBgPath) { ImageUtil.load(conv?.chatBgPath ?: "") }
+    val friendShape = remember { repo.friendAvatarShape() }
+    val groupShape = remember { repo.groupAvatarShape() }
+
+    LaunchedEffect(convId) {
+        repo.clearUnread(convId); onChanged()
+        if (messages.isNotEmpty()) listState.scrollToItem(messages.size - 1)
+    }
+
+    fun scrollBottom() = scope.launch { if (messages.isNotEmpty()) listState.animateScrollToItem(messages.size - 1) }
+    fun reload() { messages = repo.messages(convId) }
+
+    fun doSend(textOverride: String? = null) {
+        val text = (textOverride ?: input).trim()
+        if (text.isBlank() || sending) return
+        // 非好友不能私聊（群聊 / 动态不受影响）
+        val cid = conv?.characterId ?: 0L
+        if (!isGroup && cid > 0 && !repo.canDmAi(cid)) {
+            showReFriend = true
+            return
+        }
+        val q = quote
+        repo.addMessage(convId, true, repo.nickname(), "月", "", text,
+            quoteText = q?.text ?: "", quoteName = q?.senderName ?: "")
+        // 有来有回：记录互动时间、清零主动计数
+        if (!isGroup && cid > 0) repo.markUserSpoke(cid)
+        reload(); input = ""; quote = null
+        scrollBottom()
+        sending = true; errMsg = null; streamText = ""
+        scope.launch {
+            val characterId = conv?.characterId ?: 0L
+            val r = if (isGroup) ChatEngine.replyToGroup(repo, convId).map { Unit }
+            else ChatEngine.replyToCharacter(repo, convId, characterId) { delta ->
+                streamText += delta
+            }.map { Unit }
+            sending = false
+            streamText = ""
+            if (r.isFailure) errMsg = r.exceptionOrNull()?.message ?: "请求失败"
+            reload(); onChanged(); scrollBottom()
+            // 顺带跑一次 AI 自主行为（内部有节流，不会每次都动）
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                runCatching { com.moonbox.app.ai.AutonomyEngine.tick(repo) }
+            }
+        }
+    }
+
+    Box(Modifier.fillMaxSize().pointerInput(Unit) {
+        var acc = 0f
+        detectHorizontalDragGestures(
+            onDragStart = { acc = 0f },
+            onDragEnd = { if (acc > 120f) onBack() },
+            onDragCancel = { acc = 0f }
+        ) { change, dragAmount ->
+            if (dragAmount > 0) acc += dragAmount else acc = 0f
+        }
+    }) {
+        if (bgBmp != null) {
+            Image(bgBmp.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+            Box(Modifier.fillMaxSize().background(Color(0x99FFFFFF)))
+        } else Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background))
+
+        Column(Modifier.fillMaxSize()) {
+            Surface(color = MaterialTheme.colorScheme.surface, shadowElevation = 2.dp) {
+                Column {
+                    Row(Modifier.fillMaxWidth().statusBarsPadding().height(52.dp).padding(horizontal = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically) {
+                        IconButton(onClick = onBack) { Icon(MbIcons.ArrowBack, "返回", Modifier.size(22.dp)) }
+                        Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(conv?.peerName ?: "聊天", fontSize = 16.5.sp, fontWeight = FontWeight.SemiBold)
+                                val affCid = conv?.characterId ?: 0L
+                                if (!isGroup && affCid > 0 && repo.affinityEnabled()) {
+                                    Spacer(Modifier.width(6.dp))
+                                    Icon(MbIcons.HeartFilled, "好感度", Modifier.size(13.dp),
+                                        tint = Color(0xFFFF4D4F))
+                                    Spacer(Modifier.width(2.dp))
+                                    Text("${repo.affinity(affCid)}", fontSize = 12.sp,
+                                        color = Color(0xFFFF4D4F))
+                                }
+                            }
+                            if (isGroup) Text("${conv?.memberCount} 个 AI", fontSize = 10.5.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        IconButton(onClick = onOpenSettings) { Icon(MbIcons.More, "设置", Modifier.size(22.dp)) }
+                    }
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant, thickness = 0.6.dp)
+                }
+            }
+
+            LazyColumn(state = listState, modifier = Modifier.weight(1f).fillMaxWidth(),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                itemsIndexed(messages, key = { _, m -> m.id }) { index, m ->
+                    val prev = messages.getOrNull(index - 1)
+                    val isNewGroup = prev == null || (m.ts - prev.ts) > FIVE_MIN
+                    if (isNewGroup) {
+                        Box(Modifier.fillMaxWidth().padding(vertical = 8.dp), contentAlignment = Alignment.Center) {
+                            Text(formatTime(m.ts), fontSize = 11.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f))
+                        }
+                    }
+                    MessageRow(
+                        m = m, isGroup = isGroup,
+                        shape = if (isGroup) groupShape else friendShape,
+                        onLongPress = { actionMsg = m }
+                    )
+                }
+                // 流式输出：边生成边显示（标记行不显示）
+                if (sending && streamText.isNotBlank()) {
+                    item {
+                        val shown = streamText.substringBefore("[[").trimEnd()
+                        if (shown.isNotBlank()) {
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Start) {
+                                AvatarView(conv?.initial ?: "?", 38, 0,
+                                    conv?.avatarPath ?: "", isGroup, friendShape)
+                                Spacer(Modifier.width(8.dp))
+                                Text(
+                                    shown, fontSize = 14.5.sp, lineHeight = 20.sp,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.widthIn(max = 262.dp)
+                                        .clip(RoundedCornerShape(topStart = 14.dp, topEnd = 14.dp,
+                                            bottomStart = 4.dp, bottomEnd = 14.dp))
+                                        .background(MaterialTheme.colorScheme.surface)
+                                        .padding(horizontal = 12.dp, vertical = 9.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+                if (sending) {
+                    item {
+                        Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Spacer(Modifier.width(6.dp))
+                            CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 1.8.dp)
+                            Spacer(Modifier.width(8.dp))
+                            Text("正在输入…", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                }
+            }
+
+            // 被动状态提示（被动只影响「主动找你」，仍然会回话）
+            val dmCharId = conv?.characterId ?: 0L
+            if (!isGroup && dmCharId > 0 && repo.isPassive(dmCharId)) {
+                Surface(color = MaterialTheme.colorScheme.surfaceVariant) {
+                    Text("TA 现在是被动状态：不会主动找你，但你说话 TA 会回。可在「编辑 → 自主性」里恢复。",
+                        fontSize = 11.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp))
+                }
+            }
+
+            errMsg?.let { e ->
+                Surface(color = MaterialTheme.colorScheme.errorContainer) {
+                    Text("⚠ $e", fontSize = 11.5.sp, color = MaterialTheme.colorScheme.onErrorContainer,
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp))
+                }
+            }
+
+            // 引用条
+            quote?.let { q ->
+                Surface(color = MaterialTheme.colorScheme.surfaceVariant) {
+                    Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically) {
+                        Box(Modifier.width(3.dp).height(30.dp).background(MaterialTheme.colorScheme.primary))
+                        Spacer(Modifier.width(8.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text("引用 ${q.senderName}", fontSize = 11.sp, color = MaterialTheme.colorScheme.primary)
+                            Text(q.text, fontSize = 12.5.sp, maxLines = 1,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        IconButton(onClick = { quote = null }, modifier = Modifier.size(28.dp)) {
+                            Icon(MbIcons.Close, "取消引用", Modifier.size(16.dp))
+                        }
+                    }
+                }
+            }
+
+            // 输入栏 + 更多按钮
+            Surface(color = MaterialTheme.colorScheme.surface, shadowElevation = 8.dp) {
+                Column {
+                    // 更多面板（向上展开）
+                    AnimatedVisibility(visible = moreOpen,
+                        enter = expandVertically(tween(dur)) + fadeIn(tween(dur)),
+                        exit = shrinkVertically(tween(dur)) + fadeOut(tween(dur))) {
+                        MorePanel(isGroup = isGroup,
+                            onImage = { moreOpen = false; doSend("［图片］") },
+                            onFile = { moreOpen = false; doSend("［文件］") },
+                            onDice = { moreOpen = false; doSend("🎲 ${(1..6).random()}") },
+                            onVoice = { moreOpen = false })
+                    }
+                    Row(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 10.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.Bottom) {
+                        OutlinedTextField(
+                            value = input, onValueChange = { input = it }, modifier = Modifier.weight(1f),
+                            placeholder = { Text("发消息…", fontSize = 14.sp) },
+                            shape = RoundedCornerShape(20.dp), maxLines = 4,
+                            textStyle = MaterialTheme.typography.bodyMedium,
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                            keyboardActions = KeyboardActions(onSend = { doSend() }),
+                            colors = OutlinedTextFieldDefaults.colors(
+                                unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
+                                focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
+                                unfocusedBorderColor = Color.Transparent,
+                                focusedBorderColor = MaterialTheme.colorScheme.primary)
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        // 更多按钮：+ / x
+                        FilledTonalIconButton(onClick = { moreOpen = !moreOpen }, modifier = Modifier.size(44.dp)) {
+                            Icon(if (moreOpen) MbIcons.Close else MbIcons.Plus, "更多", Modifier.size(20.dp))
+                        }
+                        Spacer(Modifier.width(6.dp))
+                        FilledIconButton(onClick = { doSend() }, enabled = !sending, modifier = Modifier.size(44.dp)) {
+                            Icon(MbIcons.Send, "发送", Modifier.size(20.dp))
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // 已取消好友关系时的提示与申请
+    if (showReFriend) {
+        var explain by remember { mutableStateOf("") }
+        var result by remember { mutableStateOf<String?>(null) }
+        MbDialog(onDismiss = { showReFriend = false }, title = "你们已不是好友",
+            content = {
+                Text("取消好友后不能私聊，但仍能在群聊和动态里说话。想恢复需要 TA 同意——你可以解释一下原因。",
+                    fontSize = 13.sp, lineHeight = 20.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Spacer(Modifier.height(12.dp))
+                OutlinedTextField(
+                    value = explain, onValueChange = { explain = it },
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 88.dp),
+                    placeholder = { Text("比如：那天是我不好，对不起…", fontSize = 13.sp) },
+                    shape = RoundedCornerShape(12.dp),
+                    textStyle = MaterialTheme.typography.bodyMedium
+                )
+                result?.let {
+                    Spacer(Modifier.height(10.dp))
+                    Text(it, fontSize = 13.sp, color = MaterialTheme.colorScheme.primary)
+                }
+            },
+            buttons = {
+                MbTextButton("算了") { showReFriend = false }
+                MbTextButton("发送申请", primary = true) {
+                    val cid = conv?.characterId ?: 0L
+                    val ok = repo.requestBeFriend(cid, explain)
+                    result = if (ok) "TA 通过了好友申请" else "TA 暂时没有通过。过一阵再试试，或者解释得更真诚一些。"
+                    if (ok) { onChanged(); reFriendMsg = "已恢复好友关系" }
+                }
+            })
+    }
+
+    // 长按菜单
+    actionMsg?.let { m ->        MessageActionSheet(
+            message = m,
+            onDismiss = { actionMsg = null },
+            onCopy = {
+                (ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager)
+                    .setPrimaryClip(ClipData.newPlainText("msg", m.text))
+                actionMsg = null
+            },
+            onQuote = { quote = m; actionMsg = null },
+            onRevoke = { repo.revokeMessage(m.id, convId); reload(); onChanged(); actionMsg = null },
+            onReset = { repo.resetFromMessage(m.id, convId); reload(); onChanged(); actionMsg = null }
+        )
+    }
+}
+
+@Composable
+private fun MorePanel(isGroup: Boolean, onImage: () -> Unit, onFile: () -> Unit,
+                      onDice: () -> Unit, onVoice: () -> Unit) {
+    Row(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceVariant)
+        .padding(horizontal = 10.dp, vertical = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        MoreItem(MbIcons.Photo, "图片", Modifier.weight(1f), onImage)
+        MoreItem(MbIcons.Doc, "文件", Modifier.weight(1f), onFile)
+        MoreItem(MbIcons.Dice, "骰子", Modifier.weight(1f), onDice)
+        if (!isGroup) MoreItem(MbIcons.Mic, "语音聊天", Modifier.weight(1f), onVoice)   // 仅私聊
+    }
+}
+
+@Composable
+private fun MoreItem(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    label: String, mod: Modifier, onClick: () -> Unit
+) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally,
+        modifier = mod.clip(RoundedCornerShape(10.dp)).clickable(onClick = onClick)
+            .padding(vertical = 4.dp)) {
+        Box(Modifier.size(38.dp).clip(RoundedCornerShape(11.dp)).background(MaterialTheme.colorScheme.surface),
+            contentAlignment = Alignment.Center) {
+            Icon(icon, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(19.dp))
+        }
+        Spacer(Modifier.height(3.dp))
+        Text(label, fontSize = 10.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+/** 长按消息操作（复制/引用/撤回/重置） */
+@Composable
+private fun MessageActionSheet(
+    message: ChatMessage,
+    onDismiss: () -> Unit,
+    onCopy: () -> Unit, onQuote: () -> Unit, onRevoke: () -> Unit, onReset: () -> Unit
+) {
+    MbDialog(onDismiss = onDismiss, title = null,
+        content = {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+                ActionChip(MbIcons.Copy, "复制", onCopy)
+                ActionChip(MbIcons.Quote, "引用", onQuote)
+                ActionChip(MbIcons.Undo, "撤回", onRevoke)
+                ActionChip(MbIcons.Refresh, "重置", onReset)
+            }
+        },
+        buttons = { MbTextButton("取消") { onDismiss() } }
+    )
+}
+
+@Composable
+private fun ActionChip(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, onClick: () -> Unit) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally,
+        modifier = Modifier.clickable(onClick = onClick).padding(horizontal = 10.dp, vertical = 6.dp)) {
+        Box(Modifier.size(46.dp).clip(RoundedCornerShape(12.dp))
+            .background(MaterialTheme.colorScheme.surfaceVariant), contentAlignment = Alignment.Center) {
+            Icon(icon, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(22.dp))
+        }
+        Spacer(Modifier.height(5.dp))
+        Text(label, fontSize = 11.5.sp)
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun MessageRow(m: ChatMessage, isGroup: Boolean, shape: com.moonbox.app.data.AvatarShape,
+                       onLongPress: () -> Unit) {
+    if (m.isSystem) {
+        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+            Text(m.text, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center,
+                modifier = Modifier.background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(8.dp))
+                    .padding(horizontal = 10.dp, vertical = 4.dp))
+        }
+        return
+    }
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = if (m.fromMe) Arrangement.End else Arrangement.Start) {
+        if (!m.fromMe) {
+            AvatarView(m.senderInitial.ifBlank { "?" }, 38, m.senderName.hashCode(), m.senderAvatarPath, isGroup, shape)
+            Spacer(Modifier.width(8.dp))
+        }
+        Column(horizontalAlignment = if (m.fromMe) Alignment.End else Alignment.Start) {
+            if (isGroup && !m.fromMe) {
+                Text(m.senderName, fontSize = 10.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(start = 4.dp, bottom = 2.dp))
+            }
+            Column(
+                Modifier.widthIn(max = 262.dp)
+                    .clip(RoundedCornerShape(topStart = 14.dp, topEnd = 14.dp,
+                        bottomStart = if (m.fromMe) 14.dp else 4.dp, bottomEnd = if (m.fromMe) 4.dp else 14.dp))
+                    .background(if (m.fromMe) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surface)
+                    .combinedClickable(onClick = {}, onLongClick = onLongPress)
+                    .padding(horizontal = 12.dp, vertical = 9.dp)
+            ) {
+                if (m.quoteText.isNotBlank()) {
+                    Column(Modifier.fillMaxWidth().background(
+                        (if (m.fromMe) Color(0x22FFFFFF) else Color(0x11000000)),
+                        RoundedCornerShape(6.dp)).padding(6.dp)) {
+                        Text(m.quoteName, fontSize = 10.5.sp,
+                            color = if (m.fromMe) Color(0xCCFFFFFF) else MaterialTheme.colorScheme.primary)
+                        Text(m.quoteText, fontSize = 12.sp, maxLines = 1,
+                            color = if (m.fromMe) Color(0xAAFFFFFF) else MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    Spacer(Modifier.height(5.dp))
+                }
+                Text(
+                    if (m.revoked) "此消息已撤回" else m.text,
+                    fontSize = 14.5.sp, lineHeight = 20.sp,
+                    color = when {
+                        m.revoked -> if (m.fromMe) Color(0xAAFFFFFF) else MaterialTheme.colorScheme.onSurfaceVariant
+                        m.fromMe -> Color.White
+                        else -> MaterialTheme.colorScheme.onSurface
+                    }
+                )
+                // 图片消息（AI 生成的图 / 用户发的图）
+                if (!m.revoked && m.imagePath.isNotBlank()) {
+                    val img = remember(m.imagePath) { ImageUtil.load(m.imagePath) }
+                    if (img != null) {
+                        Spacer(Modifier.height(if (m.text.isBlank()) 0.dp else 6.dp))
+                        Image(
+                            img.asImageBitmap(), contentDescription = "图片",
+                            modifier = Modifier.widthIn(max = 180.dp).heightIn(max = 240.dp)
+                                .clip(RoundedCornerShape(10.dp)),
+                            contentScale = ContentScale.Fit
+                        )
+                    }
+                }
+            }
+        }
+        if (m.fromMe) {
+            Spacer(Modifier.width(8.dp))
+            AvatarView("月", 38, 0, "")
+        }
+    }
+}

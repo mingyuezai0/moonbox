@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- windowBackground 用月匣主色，避免 Compose 首帧之前闪白 -->
+    <color name="moonbox_window_bg">#FF2B7FFF</color>
+
+    <style name="Theme.Moonbox" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:windowBackground">@color/moonbox_window_bg</item>
+        <item name="android:windowDisablePreview">true</item>
+    </style>
+</resources>
