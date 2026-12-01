@@ -205,6 +205,10 @@ object LlmClient {
         append(BANNED.joinToString("、") { "「$it」" })
         append("\n禁止评价对方说话的语气（稳/轻/重/平/直/响），禁止自称 AI 或助手。\n")
         append("\n严格按以下格式输出，每个角色一行，不要有其它解释：\n姓名：内容")
+        append("\n【群聊规则】\n")
+        append("1) 先看本轮其他人已经说了什么，接着他们的话聊，不要各说各的；\n")
+        append("2) 想跟某个具体的人说话，就在内容里写 @名字（可以是别的角色，也可以是「").append(me).append("」）；\n")
+        append("3) 不要在每句话前面都加对方名字，只有真的在叫某个人时才用 @。")
         append(actionBlock(true))
     }
 

@@ -39,6 +39,7 @@ fun DetailHost(
         }, animOn, onChanged,
             onOpenContext = { onPush(Detail.Context(detail.convId)) })
         is Detail.Context -> ContextPage(repo, detail.convId, onBack) { tick++; onChanged() }
+        is Detail.CharMore -> CharacterMorePage(repo, detail.characterId, onBack) { tick++; onChanged() }
         is Detail.GroupSettings -> GroupSettingsScreen(repo, detail.convId, tick, onBack,
             { onPush(Detail.CharacterDetail(it)) },
             { tick++; onChanged() },
@@ -52,7 +53,8 @@ fun DetailHost(
         is Detail.CharacterDetail -> CharacterDetailScreen(repo, detail.characterId, tick, onBack,
             onSettings = { onPush(Detail.CharacterSettings(detail.characterId)) },
             onChat = { onPush(Detail.Chat(it)) }, onChanged = { tick++; onChanged() },
-            onOpenMoments = { onPush(Detail.MomentSpace(detail.characterId)) })
+            onOpenMoments = { onPush(Detail.MomentSpace(detail.characterId)) },
+            onOpenMore = { onPush(Detail.CharMore(detail.characterId)) })
         is Detail.CharacterSettings -> CharacterSettingsScreen(repo, detail.characterId, tick, onBack,
             { tick++; onChanged() },
             onOpenPersona = { onPush(Detail.Persona(detail.characterId, false, "人设")) },

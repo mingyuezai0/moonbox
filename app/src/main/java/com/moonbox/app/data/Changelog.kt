@@ -4,6 +4,29 @@ package com.moonbox.app.data
 object Changelog {
     val entries: List<ChangelogEntry> = listOf(
         ChangelogEntry(
+            version = "v0.2.4",
+            date = "2026-12-02",
+            added = listOf(
+                "@ 功能：长按别人的头像把「@名字」插入输入框，蓝色高亮；被 @ 的 AI 会优先回复",
+                "AI 会主动 @ 想对话的角色或用户，会话列表出现红字「有人@你」",
+                "好友主页「三个点」改为独立页面（背景 / 导出角色卡 / 特别关注）",
+                "特别关注：关注后名字后显示星标",
+                "消息左滑快捷引用"
+            ),
+            fixed = listOf(
+                "群聊选择性回复改为「对话题感兴趣的人才说话」，并让同一轮的 AI 能看到别人刚说的",
+                "连续消息不再重复显示头像与名字",
+                "「查看账号」只能看到部分 AI（现在列出全部，置顶排前面）",
+                "清掉后台再进入 App 时通知不恢复（现在会自动重启服务并补上通知）",
+                "从教程 / 设置退出后「消息」页点不动（边缘手势热区收窄到 24dp，不再挡住点击）"
+            ),
+            improved = listOf(
+                "后台服务的边缘手势只占左边缘，减少误触",
+                "群聊 prompt 明确要求「接着别人说的聊，不要各说各的」"
+            )
+        ),
+
+        ChangelogEntry(
             version = "v0.2.3",
             date = "2026-12-02",
             added = listOf(

@@ -36,7 +36,8 @@ import com.moonbox.app.util.ImageUtil
 fun CharacterDetailScreen(
     repo: Repository, characterId: Long, tick: Int,
     onBack: () -> Unit, onSettings: () -> Unit, onChat: (Long) -> Unit, onChanged: () -> Unit,
-    onOpenMoments: () -> Unit = {}
+    onOpenMoments: () -> Unit = {},
+    onOpenMore: () -> Unit = {}
 ) {
     val ch = remember(characterId, tick) { repo.character(characterId) } ?: return
     val shape = remember(tick) { repo.friendAvatarShape() }
@@ -70,13 +71,19 @@ fun CharacterDetailScreen(
                     IconButton(onClick = onBack) { Icon(MbIcons.ArrowBack, "返回", tint = Color.White) }
                     Spacer(Modifier.weight(1f))
                     // 右上三个点：显示人设/记忆/关键词/关系
-                    IconButton(onClick = { showInfo = true }) { Icon(MbIcons.More, "更多", tint = Color.White) }
+                    IconButton(onClick = onOpenMore) { Icon(MbIcons.More, "更多", tint = Color.White) }
                 }
                 Row(Modifier.align(Alignment.BottomStart).padding(20.dp), verticalAlignment = Alignment.Bottom) {
                     AvatarView(ch.initial, 76, ch.id.toInt(), ch.avatarPath, false, shape)
                     Spacer(Modifier.width(14.dp))
                     Column(Modifier.padding(bottom = 4.dp)) {
-                        Text(ch.name, fontSize = 22.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(ch.name, fontSize = 22.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                            if (ch.isStarred) {
+                                Spacer(Modifier.width(6.dp))
+                                Icon(MbIcons.Star, "特别关注", Modifier.size(18.dp), tint = Color(0xFFFFC53D))
+                            }
+                        }
                         if (ch.signature.isNotBlank())
                             Text(ch.signature, fontSize = 12.5.sp, color = Color(0xE6FFFFFF), maxLines = 2)
                     }
@@ -157,6 +164,75 @@ fun CharacterDetailScreen(
     }
 
     // 导出角色卡
+    if (showExport) {
+        MbDialog(onDismiss = { showExport = false }, title = "导出角色卡",
+            content = {
+                Text("选择格式。酒馆 PNG 可以直接被 SillyTavern 等工具读取。",
+                    fontSize = 12.5.sp, lineHeight = 19.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Spacer(Modifier.height(10.dp))
+                com.moonbox.app.util.CharacterCard.Format.values().forEach { f ->
+                    CharMenuRow(f.label, ".${f.ext}") {
+                        val p = com.moonbox.app.util.CharacterCard.export(ctx, repo, characterId, f)
+                        exportMsg = if (p != null) "已导出：$p" else "导出失败"
+                    }
+                }
+                exportMsg?.let {
+                    Spacer(Modifier.height(8.dp))
+                    Text(it, fontSize = 12.sp, color = MaterialTheme.colorScheme.primary)
+                }
+            },
+            buttons = { MbTextButton("关闭") { showExport = false; exportMsg = null } })
+    }
+
+    editingBmp?.let { bmp ->
+        ImageEditDialog(bmp,
+            aspect = if (editingTarget == "bg") 16f / 9f else 9f / 16f,
+            onDismiss = { editingBmp = null },
+            onDone = { cropped ->
+                val p = ImageUtil.saveEdited(ctx, cropped, "${editingTarget}_${ch.id}")
+                if (p != null) {
+                    val n = if (editingTarget == "bg") ch.copy(bgPath = p) else ch.copy(chatBgPath = p)
+                    repo.updateCharacter(n); onChanged()
+                }
+                editingBmp = null
+            })
+    }
+}
+
+/** 好友主页「三个点」的独立页面：背景 / 导出角色卡 / 特别关注 */
+@Composable
+fun CharacterMorePage(repo: Repository, characterId: Long, onBack: () -> Unit, onChanged: () -> Unit) {
+    val ch = remember(characterId) { repo.character(characterId) } ?: return
+    val ctx = LocalContext.current
+    var editingBmp by remember { mutableStateOf<Bitmap?>(null) }
+    var editingTarget by remember { mutableStateOf("bg") }
+    var showExport by remember { mutableStateOf(false) }
+    var exportMsg by remember { mutableStateOf<String?>(null) }
+    var starred by remember { mutableStateOf(ch.isStarred) }
+
+    fun onPicked(uri: android.net.Uri?, target: String) {
+        uri ?: return
+        val b = ImageUtil.loadFromUri(ctx, uri) ?: return
+        editingTarget = target
+        editingBmp = b
+    }
+    val pickBg = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { onPicked(it, "bg") }
+    val pickChatBg = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { onPicked(it, "chatbg") }
+
+    Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+        DetailTopBar("更多", onBack)
+        Spacer(Modifier.height(8.dp))
+        CharMenuRow("主页背景", if (ch.bgPath.isBlank()) "未设置" else "已设置") { pickBg.launch("image/*") }
+        CharMenuRow("聊天背景", if (ch.chatBgPath.isBlank()) "未设置" else "已设置") { pickChatBg.launch("image/*") }
+        CharMenuRow("特别关注", if (starred) "已关注（名字后显示星标）" else "未关注") {
+            starred = !starred
+            repo.setStarred(characterId, starred)
+            onChanged()
+        }
+        CharMenuRow("导出角色卡", "md / txt / json / 酒馆 PNG") { showExport = true }
+    }
+
     if (showExport) {
         MbDialog(onDismiss = { showExport = false }, title = "导出角色卡",
             content = {

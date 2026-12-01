@@ -185,24 +185,26 @@ fun MonitorPage(repo: Repository, onBack: () -> Unit, onOpenAccount: (Long) -> U
         }
     }
 
-    // 「查看账号」弹窗：列出置顶 AI
+    // 「查看账号」弹窗：列出全部 AI（置顶的排前面）
     if (showPicker) {
+        val all = remember(tick) { repo.characters() }
         MbDialog(
             onDismiss = { showPicker = false },
             title = "查看账号",
             content = {
-                if (pinned.isEmpty()) {
-                    Text(
-                        "还没有置顶的 AI。去「好友」页把某个 AI 置顶后，才能查看 TA 的账号。",
-                        fontSize = 13.sp,
-                        lineHeight = 20.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                if (all.isEmpty()) {
+                    Text("还没有 AI 角色。", fontSize = 13.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
                 } else {
-                    pinned.forEach { c ->
-                        MonitorAccountRow(c) {
-                            showPicker = false
-                            onOpenAccount(c.id)
+                    Text("选择要登录的 AI 账号（置顶的排在前面）",
+                        fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Spacer(Modifier.height(8.dp))
+                    LazyColumn(Modifier.heightIn(max = 340.dp)) {
+                        items(all.sortedByDescending { it.isStarred }, key = { it.id }) { c ->
+                            MonitorAccountRow(c) {
+                                showPicker = false
+                                onOpenAccount(c.id)
+                            }
                         }
                     }
                 }

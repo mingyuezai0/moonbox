@@ -77,6 +77,8 @@ sealed class Detail {
     data class AiAccount(val characterId: Long) : Detail()
     /** 上下文详情 / 压缩 */
     data class Context(val convId: Long) : Detail()
+    /** 好友主页「三个点」的独立页面 */
+    data class CharMore(val characterId: Long) : Detail()
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -176,7 +178,7 @@ fun MoonboxRoot(repo: Repository, dark: Boolean, onToggleTheme: () -> Unit) {
                 val shown = current ?: holdDetail
                 if (shown != null) {
                     // 页面边缘右滑退出（覆盖所有详情页，含设置各页）
-                    Box(Modifier.fillMaxSize().pointerInput(Unit) {
+                    Box(Modifier.fillMaxHeight().width(24.dp).pointerInput(Unit) {
                         var acc = 0f
                         detectHorizontalDragGestures(
                             onDragStart = { acc = 0f },

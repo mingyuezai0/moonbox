@@ -1,4 +1,4 @@
-﻿package com.moonbox.app.ui.screens
+package com.moonbox.app.ui.screens
 
 import androidx.compose.foundation.background
 import androidx.compose.ui.draw.shadow
@@ -97,8 +97,9 @@ fun MessagesScreen(
 
             LazyColumn(Modifier.fillMaxSize()) {
                 items(convs, key = { it.id }) { c ->
+                    val atMe = remember(c.id, tick) { repo.hasAtMe(c.id) }
                     SwipeableConvRow(
-                        conv = c,
+                        conv = c, atMe = atMe,
                         shape = if (c.isGroup) groupShape else friendShape,
                         onOpen = { onOpenChat(c.id) },
                         onTogglePin = { repo.setPinned(c.id, !c.pinned); onChanged() },
@@ -135,7 +136,7 @@ fun MessagesScreen(
 
 @Composable
 private fun SwipeableConvRow(
-    conv: Conversation, shape: AvatarShape,
+    conv: Conversation, atMe: Boolean, shape: AvatarShape,
     onOpen: () -> Unit, onTogglePin: () -> Unit, onHide: () -> Unit
 ) {
     // 0f=收起，1f=展开操作区
@@ -218,6 +219,11 @@ private fun SwipeableConvRow(
                     if (conv.pinned) {
                         Spacer(Modifier.width(4.dp))
                         Icon(MbIcons.Pin, null, Modifier.size(11.dp), tint = MaterialTheme.colorScheme.primary)
+                    }
+                    if (atMe) {
+                        Spacer(Modifier.width(6.dp))
+                        Text("有人@你", fontSize = 10.5.sp, color = Color(0xFFFF4D4F),
+                            fontWeight = FontWeight.SemiBold)
                     }
                     Spacer(Modifier.weight(1f))
                     Text(convTime(conv.lastTs), fontSize = 11.sp,

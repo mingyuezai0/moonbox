@@ -1171,6 +1171,26 @@ class Repository private constructor(context: Context) {
     fun nextMomentAct(characterId: Long) = setting("next_ma_$characterId", "0").toLongOrNull() ?: 0L
     fun setNextMomentAct(characterId: Long, ts: Long) { putSetting("next_ma_$characterId", ts.toString()) }
 
+    // ── @ 提醒 ──
+    /** 该会话最近一条消息里有没有 @我（用于会话列表上的红字「有人@你」） */
+    fun hasAtMe(convId: Long): Boolean {
+        val me = nickname()
+        if (me.isBlank()) return false
+        db.readableDatabase.rawQuery(
+            "SELECT text FROM message WHERE convId=? AND fromMe=0 ORDER BY ts DESC LIMIT 6",
+            arrayOf(convId.toString())
+        ).use { c ->
+            while (c.moveToNext()) {
+                if ((c.getString(0) ?: "").contains("@$me")) return true
+            }
+        }
+        return false
+    }
+
+    /** 消息里是否 @ 了某个角色名 */
+    fun containsAt(text: String, name: String): Boolean =
+        name.isNotBlank() && text.contains("@$name")
+
     // ── 搜索 ──
     fun search(q: String): List<SearchResult> {
         val key = q.trim(); if (key.isEmpty()) return emptyList()

@@ -32,6 +32,15 @@ object ChatEngine {
         append("。写实摄影风格，自然光。")
     }
 
+    /** 谁对这个话题感兴趣：性格温度 + 关键词命中 */
+    private fun interestScore(repo: Repository, characterId: Long, recentText: String): Int {
+        var s = repo.sociality(characterId) / 3
+        repo.keywords(characterId, false).forEach { kw ->
+            if (kw.word.isNotBlank() && recentText.contains(kw.word)) s += 25
+        }
+        return s
+    }
+
     /** 单角色：生成一条回复。onDelta 不为空且开启流式时，会边生成边回调 */
     suspend fun replyToCharacter(
         repo: Repository, convId: Long, characterId: Long, onDelta: ((String) -> Unit)? = null
@@ -163,10 +172,14 @@ object ChatEngine {
         }
 
         val names = speakers.map { it.name }
-        // 选择性回复：不是谁都要说话，按性格挑 1~3 个人回应
+        // 选择性回复：对话题感兴趣的人优先；被 @ 的人必回
+        val lastUser = history.lastOrNull { it.fromMe }?.text.orEmpty()
+        val recentText = history.takeLast(3).joinToString(" ") { it.text }
+        val mentioned = speakers.filter { repo.containsAt(lastUser, it.name) }
         val pickN = (1..minOf(3, speakers.size)).random()
-        val picked = speakers.shuffled()
-            .sortedByDescending { repo.sociality(it.characterId) }
+        val picked = if (mentioned.isNotEmpty()) mentioned.take(3)
+        else speakers.shuffled()
+            .sortedByDescending { interestScore(repo, it.characterId, recentText) }
             .take(pickN)
         val pickedNames = picked.map { it.name }
         ctxMsgs.add(LlmClient.ChatMsg("system",

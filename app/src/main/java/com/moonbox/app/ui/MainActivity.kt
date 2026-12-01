@@ -22,6 +22,15 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val repo = Repository.get(this)
+        // 若开着「后台运行」但服务没在跑（比如被系统清掉），进来时重新拉起并补上通知
+        if (repo.backgroundRun()) {
+            try {
+                if (!com.moonbox.app.service.MoonboxFg.isRunning()) {
+                    com.moonbox.app.service.MoonboxFg.start(this)
+                }
+                com.moonbox.app.service.KeepAlive.schedule(this)
+            } catch (_: Throwable) { }
+        }
         setContent {
             var dark by remember { mutableStateOf(repo.isDarkTheme()) }
             // 开屏期间在 IO 线程把数据库/设置预热好，主界面第一帧就不卡

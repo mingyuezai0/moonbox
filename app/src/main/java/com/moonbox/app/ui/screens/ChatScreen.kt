@@ -12,6 +12,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -46,6 +47,27 @@ import kotlinx.coroutines.launch
 import java.util.Calendar
 
 private const val FIVE_MIN = 5 * 60 * 1000L
+
+/** 输入框里把 @名字 染成蓝色（只影响显示，不改文本） */
+private class AtHighlight : androidx.compose.ui.text.input.VisualTransformation {
+    override fun filter(text: androidx.compose.ui.text.AnnotatedString):
+            androidx.compose.ui.text.input.TransformedText {
+        val raw = text.text
+        val b = androidx.compose.ui.text.AnnotatedString.Builder(text)
+        var i = 0
+        while (i < raw.length) {
+            if (raw[i] == '@') {
+                var j = i + 1
+                while (j < raw.length && !raw[j].isWhitespace()) j++
+                b.addStyle(androidx.compose.ui.text.SpanStyle(color = Color(0xFF2B7FFF)), i, j)
+                i = j
+            } else i++
+        }
+        return androidx.compose.ui.text.input.TransformedText(
+            b.toAnnotatedString(), androidx.compose.ui.text.input.OffsetMapping.Identity
+        )
+    }
+}
 
 fun formatTime(ts: Long): String {
     val now = Calendar.getInstance()
@@ -282,12 +304,20 @@ fun ChatScreen(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f))
                         }
                     }
+                    val showHeader = prev == null || prev.senderName != m.senderName ||
+                            prev.fromMe != m.fromMe || (m.ts - prev.ts) > 180_000L
                     MessageRow(
-                        m = m, isGroup = isGroup,
+                        m = m, isGroup = isGroup, showHeader = showHeader,
                         shape = if (isGroup) groupShape else friendShape,
                         onLongPress = { actionMsg = m },
                         onImageClick = { viewerPath = it },
-                        onFileClick = { docPath = it }
+                        onFileClick = { docPath = it },
+                        onAvatarLongPress = {
+                            if (!m.fromMe && m.senderName.isNotBlank()) {
+                                input = (input + "@${m.senderName} ").trimStart()
+                            }
+                        },
+                        onSwipeQuote = { quote = m }
                     )
                 }
                 // 流式输出：边生成边显示（标记行不显示）
@@ -401,6 +431,7 @@ fun ChatScreen(
                             placeholder = { Text("发消息…", fontSize = 14.sp) },
                             shape = RoundedCornerShape(20.dp), maxLines = 4,
                             textStyle = MaterialTheme.typography.bodyMedium,
+                            visualTransformation = AtHighlight(),
                             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
                             keyboardActions = KeyboardActions(onSend = { doSend() }),
                             colors = OutlinedTextFieldDefaults.colors(
@@ -579,7 +610,10 @@ private fun ActionChip(icon: androidx.compose.ui.graphics.vector.ImageVector, la
 @Composable
 private fun MessageRow(m: ChatMessage, isGroup: Boolean, shape: com.moonbox.app.data.AvatarShape,
                        onLongPress: () -> Unit, onImageClick: (String) -> Unit = {},
-                       onFileClick: (String) -> Unit = {}) {
+                       onFileClick: (String) -> Unit = {},
+                       showHeader: Boolean = true,
+                       onAvatarLongPress: () -> Unit = {},
+                       onSwipeQuote: () -> Unit = {}) {
     if (m.isSystem) {
         Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
             Text(m.text, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center,
@@ -590,19 +624,39 @@ private fun MessageRow(m: ChatMessage, isGroup: Boolean, shape: com.moonbox.app.
     }
     Row(Modifier.fillMaxWidth(), horizontalArrangement = if (m.fromMe) Arrangement.End else Arrangement.Start) {
         if (!m.fromMe) {
-            AvatarView(m.senderInitial.ifBlank { "?" }, 38, m.senderName.hashCode(), m.senderAvatarPath, isGroup, shape)
-            Spacer(Modifier.width(8.dp))
+            if (showHeader) {
+                Box(Modifier.pointerInput(m.id) {
+                    detectTapGestures(onLongPress = { onAvatarLongPress() })
+                }) {
+                    AvatarView(m.senderInitial.ifBlank { "?" }, 38, m.senderName.hashCode(),
+                        m.senderAvatarPath, isGroup, shape)
+                }
+                Spacer(Modifier.width(8.dp))
+            } else {
+                Spacer(Modifier.width(46.dp))   // 连续消息：留出与头像等宽的空位
+            }
         }
         Column(horizontalAlignment = if (m.fromMe) Alignment.End else Alignment.Start) {
-            if (isGroup && !m.fromMe) {
+            if (isGroup && !m.fromMe && showHeader) {
                 Text(m.senderName, fontSize = 10.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(start = 4.dp, bottom = 2.dp))
             }
             Column(
                 Modifier.widthIn(max = 262.dp)
-                    .clip(RoundedCornerShape(topStart = 14.dp, topEnd = 14.dp,
+                    .clip(RoundedCornerShape(topStart = if (showHeader || m.fromMe) 14.dp else 4.dp,
+                        topEnd = if (showHeader || !m.fromMe) 14.dp else 4.dp,
                         bottomStart = if (m.fromMe) 14.dp else 4.dp, bottomEnd = if (m.fromMe) 4.dp else 14.dp))
                     .background(if (m.fromMe) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surface)
+                    .pointerInput(m.id) {
+                        var acc = 0f
+                        detectHorizontalDragGestures(
+                            onDragStart = { acc = 0f },
+                            onDragEnd = { if (acc < -70f) onSwipeQuote() },
+                            onDragCancel = { acc = 0f }
+                        ) { _, drag ->
+                            acc += drag
+                        }
+                    }
                     .combinedClickable(onClick = {}, onLongClick = onLongPress)
                     .padding(horizontal = 12.dp, vertical = 9.dp)
             ) {
