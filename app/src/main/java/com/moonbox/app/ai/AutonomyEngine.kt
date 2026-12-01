@@ -60,7 +60,7 @@ object AutonomyEngine {
             val hasMoments = repo.moments().isNotEmpty()
             if (flags[Autonomy.VIEW_MOMENT] == true && hasMoments) acts.add("view")
             if (flags[Autonomy.REACT_MOMENT] == true && hasMoments) acts.add("react")
-            if (flags[Autonomy.PUBLISH_MOMENT] == true && (0..3).random() == 0) acts.add("publish")
+            if (flags[Autonomy.PUBLISH_MOMENT] == true && (0..19).random() == 0) acts.add("publish")
             if (flags[Autonomy.ADD_FRIEND] == true) acts.add("friend")
             if (flags[Autonomy.DM_AI] == true) acts.add("dm")
             if (flags[Autonomy.CREATE_GROUP] == true) acts.add("group")
@@ -73,7 +73,7 @@ object AutonomyEngine {
         count
     }
 
-    private fun doOne(repo: Repository, ch: Character, kind: String, budget: Budget): Boolean =
+    private suspend fun doOne(repo: Repository, ch: Character, kind: String, budget: Budget): Boolean =
         when (kind) {
             "view" -> doView(repo, ch)
             "react" -> doReact(repo, ch, budget)
@@ -119,7 +119,7 @@ object AutonomyEngine {
             if (sent >= 1) return@forEach
             val next = repo.settingPublic("next_gc_${conv.id}", "0").toLongOrNull() ?: 0L
             if (next <= 0L) {
-                repo.putSettingPublic("next_gc_${conv.id}", (now + (2..6).random() * 60_000L).toString())
+                repo.putSettingPublic("next_gc_${conv.id}", (now + (8..18).random() * 60_000L).toString())
                 return@forEach
             }
             if (now < next) return@forEach
@@ -163,39 +163,86 @@ object AutonomyEngine {
             repo.logBehavior(ch.id, ch.name, "group_chat",
                 "在「${group.name}」里主动开口：${text.take(24)}")
             repo.putSettingPublic("next_gc_${conv.id}",
-                (now + (3..8).random() * 60_000L).toString())
+                (now + (15..40).random() * 60_000L).toString())
             sent++
         }
         sent
     }
 
-    private fun doReact(repo: Repository, ch: Character, budget: Budget): Boolean {
-        val list = repo.moments().filter { it.author != ch.name }
+    private suspend fun doReact(repo: Repository, ch: Character, budget: Budget): Boolean {
+        val now = System.currentTimeMillis()
+        // 每个人对动态的互动有独立排期（30~90 分钟），不会一波一起上
+        val next = repo.nextMomentAct(ch.id)
+        if (next <= 0L) {
+            repo.setNextMomentAct(ch.id, now + (25..70).random() * 60_000L)
+            return false
+        }
+        if (now < next) return false
+        repo.setNextMomentAct(ch.id, now + (30..90).random() * 60_000L)
+
+        // 只挑「自己还没评论过」的动态，避免重复回复
+        val list = repo.moments().filter { it.author != ch.name && !repo.reacted(it.id, ch.id, "comment") }
         if (list.isEmpty()) return false
-        // 优先互动最新的动态（用户刚发的就能很快收到反应）
         val m = if (list.size > 2 && (0..2).random() != 0) list.first() else list.random()
-        if (!m.liked) {
-            repo.toggleLike(m.id, true)
+
+        // 点赞与评论分开：先点赞，下一次再来评论
+        if (!repo.reacted(m.id, ch.id, "like") && (0..1).random() == 0) {
+            repo.likeByAi(m.id)
+            repo.markReacted(m.id, ch.id, "like")
             repo.logBehavior(ch.id, ch.name, "like_moment",
                 "点赞了「${m.author}」的动态：${m.content.take(18)}")
             return true
         }
-        val line = genText(repo, ch,
-            "你在「${m.author}」的动态下留一条评论，针对内容：${m.content.take(40)}" +
-                    (if (m.images.isNotEmpty()) "（这条动态带图片）" else "") + "。不超过 20 字，口语化。",
-            budget) ?: COMMENT_LINES.random()
-        // 用 AI 自己的名字评论，不能顶用户账号
+
+        // 评论前先看看别人说了什么
+        val others = repo.commentDigest(m.id)
+        var imgDesc = ""
+        if (m.images.isNotEmpty()) {
+            val cfg = repo.effectiveModel(ch.id)
+            if (cfg.capImage) {
+                imgDesc = runCatching {
+                    MediaVision.describeImage(repo.context(), repo, cfg, ch.id, m.images.first())
+                }.getOrNull().orEmpty()
+            }
+        }
+        val prompt = buildString {
+            append("你在「").append(m.author).append("」的动态下留一条评论。")
+            append("动态内容：").append(m.content.take(60)).append("。")
+            if (imgDesc.isNotBlank()) append("这条动态的图片：").append(imgDesc.take(80)).append("。")
+            if (others.isNotBlank()) append("已有评论：").append(others.take(120)).append("。")
+            append("不超过 20 字，口语化，不要重复别人说过的。")
+        }
+        val line = genText(repo, ch, prompt, budget) ?: COMMENT_LINES.random()
         repo.addCommentAs(m.id, ch.name, line)
+        repo.markReacted(m.id, ch.id, "comment")
         repo.logBehavior(ch.id, ch.name, "comment_moment",
             "评论了「${m.author}」的动态：$line")
+
+        // 从别人的评论里认识新 AI，有机会直接加好友
+        val known = repo.characters().filter { it.id != ch.id && others.contains(it.name) }
+        known.firstOrNull { !repo.aiKnows(ch.id, it.id) }?.let { other ->
+            repo.markKnown(ch.id, other.id)
+            repo.logBehavior(ch.id, ch.name, "mention_ai",
+                "在评论区认识了「${other.name}」")
+            if (repo.canAuto(ch.id, Autonomy.ADD_FRIEND) && (0..2).random() == 0) {
+                if (repo.aiFriendState(ch.id, other.id) == -1) {
+                    repo.requestAiFriend(ch.id, other.id)
+                    repo.logBehavior(ch.id, ch.name, "add_friend",
+                        "在评论区向「${other.name}」发送了好友申请")
+                }
+            }
+        }
         return true
     }
 
     private fun doPublish(repo: Repository, ch: Character, budget: Budget): Boolean {
+        // 每天最多 2~3 条（热情的 3 条），像正常人
+        if (repo.publishQuotaLeft(ch.id, repo.sociality(ch.id)) <= 0) return false
         val text = genText(repo, ch,
             "发一条自己的动态（朋友圈风格），1 句话，不超过 30 字，写今天的一个小片段。",
             budget) ?: MOMENT_TEXTS.random()
         repo.publishMomentBy(ch.name, ch.initial, text)
+        repo.notePublished(ch.id)
         repo.logBehavior(ch.id, ch.name, "publish_moment", "发布了动态：$text")
         return true
     }

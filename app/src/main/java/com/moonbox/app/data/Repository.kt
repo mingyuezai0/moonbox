@@ -1124,6 +1124,53 @@ class Repository private constructor(context: Context) {
         invalidateMoments()
     }
 
+    // ── 动态互动：按角色去重（AI 不会重复点赞/评论；也不污染用户的 liked 标记）──
+    fun reacted(momentId: Long, characterId: Long, kind: String): Boolean {
+        db.readableDatabase.rawQuery(
+            "SELECT 1 FROM moment_react WHERE momentId=? AND characterId=? AND kind=?",
+            arrayOf(momentId.toString(), characterId.toString(), kind)
+        ).use { c -> if (c.moveToFirst()) return true }
+        return false
+    }
+
+    fun markReacted(momentId: Long, characterId: Long, kind: String) {
+        db.writableDatabase.execSQL(
+            "INSERT OR REPLACE INTO moment_react(momentId,characterId,kind,ts) VALUES(?,?,?,?)",
+            arrayOf(momentId, characterId, kind, System.currentTimeMillis()))
+    }
+
+    /** AI 点赞：只加计数，绝不改 liked（liked 只代表用户本人） */
+    fun likeByAi(momentId: Long) {
+        db.writableDatabase.execSQL("UPDATE moment SET likes=likes+1 WHERE id=?", arrayOf(momentId))
+        invalidateMoments()
+    }
+
+    /** 这条动态下的评论（含作者），给 AI 看别人说了什么 */
+    fun commentDigest(momentId: Long, limit: Int = 8): String =
+        comments(momentId).takeLast(limit).joinToString("；") { "${it.author}：${it.text}" }
+
+    // ── 发布频率：每人每天最多几条 ──
+    fun publishQuotaLeft(characterId: Long, sociality: Int): Int {
+        val today = java.text.SimpleDateFormat("yyyyMMdd", java.util.Locale.US)
+            .format(java.util.Date())
+        val key = "pub_${characterId}_$today"
+        val used = setting(key, "0").toIntOrNull() ?: 0
+        val cap = if (sociality >= 70) 3 else 2
+        return (cap - used).coerceAtLeast(0)
+    }
+
+    fun notePublished(characterId: Long) {
+        val today = java.text.SimpleDateFormat("yyyyMMdd", java.util.Locale.US)
+            .format(java.util.Date())
+        val key = "pub_${characterId}_$today"
+        val used = setting(key, "0").toIntOrNull() ?: 0
+        putSetting(key, (used + 1).toString())
+    }
+
+    // ── 动态互动的独立排期（避免一波行动）──
+    fun nextMomentAct(characterId: Long) = setting("next_ma_$characterId", "0").toLongOrNull() ?: 0L
+    fun setNextMomentAct(characterId: Long, ts: Long) { putSetting("next_ma_$characterId", ts.toString()) }
+
     // ── 搜索 ──
     fun search(q: String): List<SearchResult> {
         val key = q.trim(); if (key.isEmpty()) return emptyList()

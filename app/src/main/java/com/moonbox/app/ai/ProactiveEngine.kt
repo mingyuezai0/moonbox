@@ -51,6 +51,18 @@ object ProactiveEngine {
             } ?: return@forEach
 
             val sociality = repo.sociality(ch.id)
+            // 停止条件：连发 3 条仍没被回，或好感度低于 25 → 不再主动，直到用户说话或好感回到 25
+            val n0 = repo.proactiveCount(ch.id)
+            val aff = repo.affinity(ch.id)
+            if (n0 >= 3 || (repo.affinityEnabled() && aff < 25)) {
+                if (repo.settingPublic("pro_stop_${ch.id}", "0") != "1") {
+                    repo.putSettingPublic("pro_stop_${ch.id}", "1")
+                    repo.logBehavior(ch.id, ch.name, "proactive_stop",
+                        if (n0 >= 3) "主动发了 $n0 条都没被回，先不再打扰"
+                        else "好感度只有 $aff，先不再主动找你")
+                }
+                return@forEach
+            }
             var next = repo.nextProAt(ch.id)
             if (next <= 0L) {
                 // 首次排期：热情的人很快就来，内向的人要久一点
@@ -110,6 +122,8 @@ object ProactiveEngine {
         repo.setProactiveCount(characterId, 0)
         repo.setLastInteract(characterId, System.currentTimeMillis())
         repo.setNextProAt(characterId, System.currentTimeMillis() + gapMs(repo.sociality(characterId)))
+        // 用户主动说话 → 解除「停止主动」状态
+        repo.putSettingPublic("pro_stop_$characterId", "0")
     }
 
     /** 兼容旧调用 */

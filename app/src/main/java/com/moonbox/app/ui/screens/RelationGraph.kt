@@ -67,9 +67,10 @@ private fun shortenRelation(label: String): String {
  */
 @Composable
 fun RelationGraphPage(repo: Repository, centerId: Long, onBack: () -> Unit) {
-    // 当前中心角色（点击周围节点会改这个值）
-    var center by remember { mutableStateOf(centerId) }
-    // 关系数据版本号：新增关系后 +1 触发重新读取
+    // 「用户」在关系网里的节点 id（负数，避免和角色 id 冲突）
+    val userId = -1L
+    // 当前中心：默认是「用户」
+    var center by remember { mutableStateOf(userId) }
     var refresh by remember { mutableStateOf(0) }
     var showAdd by remember { mutableStateOf(false) }
 
@@ -77,22 +78,53 @@ fun RelationGraphPage(repo: Repository, centerId: Long, onBack: () -> Unit) {
     var pan by remember { mutableStateOf(Offset.Zero) }
     var zoom by remember { mutableStateOf(1f) }
 
-    // 中心角色每次都用 repo 重新取，保证切中心后名字同步
-    val centerChar = remember(center, refresh) { repo.character(center) }
+    // 「用户」这个虚拟节点
+    val userChar = remember(refresh, com.moonbox.app.data.ProfileState.rev) {
+        Character(
+            id = userId,
+            name = repo.nickname().ifBlank { "我" },
+            initial = "月",
+            avatarPath = repo.myAvatar(),
+            signature = repo.signature()
+        )
+    }
 
-    // 周围角色：与该角色相关的边 → 取另一端 → 去重 → 最多 8 个
-    val neighbors: List<Pair<Character, String>> = remember(center, refresh) {
+    // 中心角色每次都用 repo 重新取，保证切中心后名字同步
+    val centerChar = remember(center, refresh, userChar) {
+        if (center == userId) userChar else repo.character(center)
+    }
+
+    // 周围节点：以用户为中心时=所有角色；以角色为中心时=相关角色 + 用户
+    val neighbors: List<Pair<Character, String>> = remember(center, refresh, userChar) {
         val seen = HashSet<Long>()
         val out = ArrayList<Pair<Character, String>>()
-        for (e in repo.relationsOf(center)) {
-            val other = if (e.aId == center) e.bId else if (e.bId == center) e.aId else center
-            if (other == center) continue
-            if (!seen.add(other)) continue
-            val ch = repo.character(other) ?: continue
-            out.add(ch to e.label)
-            if (out.size >= 8) break
+        if (center == userId) {
+            repo.characters().forEach { ch ->
+                if (seen.add(ch.id)) {
+                    val label = when {
+                        !repo.canDmAi(ch.id) -> "已取消好友"
+                        ch.relationship.isNotBlank() -> ch.relationship
+                        else -> "好友"
+                    }
+                    out.add(ch to label)
+                }
+            }
+        } else {
+            for (e in repo.relationsOf(center)) {
+                val other = if (e.aId == center) e.bId else if (e.bId == center) e.aId else center
+                if (other == center) continue
+                if (!seen.add(other)) continue
+                val ch = repo.character(other) ?: continue
+                out.add(ch to e.label)
+                if (out.size >= 7) break
+            }
+            // 补上「用户」这条边（放在最前面）
+            val me = repo.character(center)
+            if (seen.add(userId)) {
+                out.add(0, userChar to (me?.relationship?.ifBlank { "好友" } ?: "好友"))
+            }
         }
-        out
+        out.take(8)
     }
 
     // ── 角度动画：记录每个角色上一次的目标角度，切中心时从旧角度滑到新角度 ──
@@ -141,7 +173,7 @@ fun RelationGraphPage(repo: Repository, centerId: Long, onBack: () -> Unit) {
             // DetailTopBar 的 action 槽宽 56dp，两个按钮各压到 26dp 才能并排放下
             Row(verticalAlignment = Alignment.CenterVertically) {
                 IconButton(
-                    onClick = { center = centerId; refresh++ },
+                    onClick = { center = userId; refresh++ },
                     modifier = Modifier.size(26.dp)
                 ) {
                     Icon(MbIcons.Refresh, "重置为中心角色", Modifier.size(19.dp))
@@ -375,6 +407,14 @@ fun RelationGraphPage(repo: Repository, centerId: Long, onBack: () -> Unit) {
                             ?: all.firstOrNull { it.name.contains(query) }
                         if (hit == null) {
                             err = "没有这个角色"
+                        } else if (center == userId) {
+                            // 以「用户」为中心时，改的是「你与 TA 的关系」
+                            repo.updateCharacter(hit.copy(
+                                relationship = labelInput.trim().ifBlank { "好友" }
+                            ))
+                            err = ""
+                            showAdd = false
+                            refresh++
                         } else {
                             repo.upsertRelation(
                                 center, hit.id,

@@ -139,6 +139,45 @@ fun ChatScreen(
     // 稍后回复用的延迟任务
     var replyJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
 
+    // ── 流式打字机：逐字出现，每条之间间隔 0.5 秒 ──
+    val streamingOn = remember(convId) { repo.streamingEnabled() }
+    var knownMaxId by remember(convId) { mutableStateOf(repo.messages(convId).maxOfOrNull { it.id } ?: 0L) }
+    var typingQueue by remember(convId) { mutableStateOf<List<ChatMessage>>(emptyList()) }
+    var typingNow by remember(convId) { mutableStateOf<ChatMessage?>(null) }
+    var typedText by remember(convId) { mutableStateOf("") }
+
+    LaunchedEffect(messages) {
+        val maxId = messages.maxOfOrNull { it.id } ?: knownMaxId
+        if (!streamingOn) { knownMaxId = maxId; return@LaunchedEffect }
+        val fresh = messages.filter { it.id > knownMaxId && !it.fromMe && !it.isSystem }
+        if (fresh.isNotEmpty()) {
+            knownMaxId = maxId
+            typingQueue = typingQueue + fresh
+        }
+    }
+
+    LaunchedEffect(typingQueue) {
+        while (typingQueue.isNotEmpty()) {
+            val m = typingQueue.first()
+            typingNow = m
+            val full = m.text
+            var i = 0
+            while (i <= full.length) {
+                typedText = full.substring(0, i)
+                kotlinx.coroutines.delay(28)
+                i++
+            }
+            kotlinx.coroutines.delay(500)   // 每条消息之间停 0.5 秒
+            typingQueue = typingQueue.drop(1)
+        }
+        typingNow = null
+        typedText = ""
+    }
+
+    // 还没"打完"的消息先藏起来，由打字机逐条揭示
+    val hiddenIds = typingQueue.map { it.id }.toSet()
+    val displayMessages = messages.filter { it.id !in hiddenIds }
+
     fun launchReply() {
         if (sending) return
         sending = true; errMsg = null; streamText = ""
@@ -234,8 +273,8 @@ fun ChatScreen(
             LazyColumn(state = listState, modifier = Modifier.weight(1f).fillMaxWidth(),
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
                 verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                itemsIndexed(messages, key = { _, m -> m.id }) { index, m ->
-                    val prev = messages.getOrNull(index - 1)
+                itemsIndexed(displayMessages, key = { _, m -> m.id }) { index, m ->
+                    val prev = displayMessages.getOrNull(index - 1)
                     val isNewGroup = prev == null || (m.ts - prev.ts) > FIVE_MIN
                     if (isNewGroup) {
                         Box(Modifier.fillMaxWidth().padding(vertical = 8.dp), contentAlignment = Alignment.Center) {
@@ -252,7 +291,7 @@ fun ChatScreen(
                     )
                 }
                 // 流式输出：边生成边显示（标记行不显示）
-                if (sending && streamText.isNotBlank()) {
+                if (sending && typingQueue.isEmpty() && streamText.isNotBlank()) {
                     item {
                         val shown = streamText.substringBefore("[[").trimEnd()
                         if (shown.isNotBlank()) {
@@ -273,7 +312,27 @@ fun ChatScreen(
                         }
                     }
                 }
-                if (sending) {
+                // 正在逐字打字的那条
+                typingNow?.let { tm ->
+                    item {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Start) {
+                            AvatarView(tm.senderInitial.ifBlank { "?" }, 38, tm.senderName.hashCode(),
+                                tm.senderAvatarPath, isGroup, if (isGroup) groupShape else friendShape)
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                typedText + if (typedText.length % 4 != 0) "" else "▍",
+                                fontSize = 14.5.sp, lineHeight = 20.sp,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.widthIn(max = 262.dp)
+                                    .clip(RoundedCornerShape(topStart = 14.dp, topEnd = 14.dp,
+                                        bottomStart = 4.dp, bottomEnd = 14.dp))
+                                    .background(MaterialTheme.colorScheme.surface)
+                                    .padding(horizontal = 12.dp, vertical = 9.dp)
+                            )
+                        }
+                    }
+                }
+                if (sending && typingNow == null && streamText.isBlank()) {
                     item {
                         Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                             Spacer(Modifier.width(6.dp))

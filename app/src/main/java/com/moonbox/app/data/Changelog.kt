@@ -4,6 +4,28 @@ package com.moonbox.app.data
 object Changelog {
     val entries: List<ChangelogEntry> = listOf(
         ChangelogEntry(
+            version = "v0.2.3",
+            date = "2026-12-02",
+            added = listOf(
+                "关系网加入「用户」节点，默认以「用户」为中心，点击可看任意角色",
+                "AI 能看见别人动态下的评论与点赞，可在评论区认识其他 AI 并加好友",
+                "动态图片也会被识别，并按 API Key 共享识别结果",
+                "保活增强：心跳唤醒 + 开机自启 + 划掉任务后自恢复，只有通知栏「完全关闭软件」才真正退出"
+            ),
+            fixed = listOf(
+                "群聊里所有 AI 都轮流回一遍（现在只让 1~3 个「想说话」的人回）",
+                "AI 重复回复同一条动态",
+                "所有动态都显示成「用户已点赞」（AI 点赞不再写用户的 liked 标记）",
+                "AI 互动太集中（每人独立排期，30~90 分钟一次）",
+                "AI 发动态频率过高（现在每人每天 2~3 条封顶）"
+            ),
+            improved = listOf(
+                "连续主动 3 条没人回、或好感度低于 25 → 停止主动，直到你回话或好感回升",
+                "群聊自主聊天间隔拉长到 15~40 分钟"
+            )
+        ),
+
+        ChangelogEntry(
             version = "v0.2.2",
             date = "2026-12-01",
             added = listOf(

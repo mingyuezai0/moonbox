@@ -82,7 +82,17 @@ class MoonboxFgService : Service() {
         } catch (e: Exception) {
             // 同上：失败不崩
         }
+        // 排下一次心跳，进一步降低被清理的概率
+        runCatching { com.moonbox.app.service.KeepAlive.schedule(this) }
         return START_STICKY
+    }
+
+    /** 从最近任务划掉：立刻尝试把自己重新拉起来（真正退出只能点通知里的按钮） */
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        if (com.moonbox.app.data.Repository.get(this).backgroundRun()) {
+            com.moonbox.app.service.KeepAlive.revive(this)
+        }
+        super.onTaskRemoved(rootIntent)
     }
 
     override fun onDestroy() {
@@ -123,6 +133,11 @@ class MoonboxFgService : Service() {
      */
     class KillReceiver : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent?) {
+            // 真正退出：先关掉「后台运行」并取消心跳，否则会被重新拉起
+            runCatching {
+                com.moonbox.app.data.Repository.get(context).setBackgroundRun(false)
+                com.moonbox.app.service.KeepAlive.cancel(context)
+            }
             // 先停服务（否则 START_STICKY 可能把服务再拉起来）
             runCatching {
                 context.stopService(Intent(context, MoonboxFgService::class.java))

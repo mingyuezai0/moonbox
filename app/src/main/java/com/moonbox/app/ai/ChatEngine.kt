@@ -163,10 +163,20 @@ object ChatEngine {
         }
 
         val names = speakers.map { it.name }
+        // 选择性回复：不是谁都要说话，按性格挑 1~3 个人回应
+        val pickN = (1..minOf(3, speakers.size)).random()
+        val picked = speakers.shuffled()
+            .sortedByDescending { repo.sociality(it.characterId) }
+            .take(pickN)
+        val pickedNames = picked.map { it.name }
+        ctxMsgs.add(LlmClient.ChatMsg("system",
+            "这一轮只有这些人在说话：${pickedNames.joinToString("、")}。其他人保持沉默，" +
+                    "不要输出他们的名字，也不要每个人都来一句。"))
         val r = LlmClient.groupChatRaw(cfg, ctxMsgs)
         r.onSuccess { raw ->
             val turn = LlmClient.splitActions(raw)
-            val lines = LlmClient.splitSpeakers(turn.text, names)
+            val lines = LlmClient.splitSpeakers(turn.text, pickedNames)
+                .filter { (name, _) -> pickedNames.contains(name) }
             repo.setUsage(convId, LlmClient.lastPromptTokens, LlmClient.lastCachedTokens)
             lines.forEach { (name, content) ->
                 val mem = members.firstOrNull { it.name == name }
@@ -189,7 +199,7 @@ object ChatEngine {
             )
             repo.applyAiActions(rest, convId, true, speakerChar)
         }
-        r.map { LlmClient.splitSpeakers(LlmClient.splitActions(it).text, names) }
+        r.map { LlmClient.splitSpeakers(LlmClient.splitActions(it).text, pickedNames) }
     }
 
     /**

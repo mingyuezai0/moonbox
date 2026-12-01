@@ -310,7 +310,17 @@ fun SettingsScreen(repo: Repository, onBack: () -> Unit, onPush: (Detail) -> Uni
                     ) != android.content.pm.PackageManager.PERMISSION_GRANTED
             if (needPerm) notifPerm.launch(android.Manifest.permission.POST_NOTIFICATIONS)
             else com.moonbox.app.service.MoonboxFg.start(ctx)
+            // 排心跳，并引导用户把 App 加入电池优化白名单（否则国产 ROM 仍会清后台）
+            com.moonbox.app.service.KeepAlive.schedule(ctx)
+            runCatching {
+                val i = android.content.Intent(
+                    android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                    android.net.Uri.parse("package:" + ctx.packageName)
+                ).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                ctx.startActivity(i)
+            }
         } else {
+            com.moonbox.app.service.KeepAlive.cancel(ctx)
             com.moonbox.app.service.MoonboxFg.stop(ctx)
         }
         onChanged()

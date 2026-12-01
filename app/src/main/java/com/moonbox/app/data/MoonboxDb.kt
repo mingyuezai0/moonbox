@@ -106,6 +106,8 @@ class MoonboxDb(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, DB_
         }
         // v0.2.2：图片/文件识别结果共享（同 apiKey 只识别一次）
         if (oldVersion < 13) ensureV10Tables(db)
+        // v0.2.3：动态互动的按角色去重（不重复点赞/评论）
+        if (oldVersion < 14) ensureV10Tables(db)
     }
 
     /** AI 之间的单向好感：a 对 b 的看法；没写就是不认识 */
@@ -148,6 +150,9 @@ class MoonboxDb(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, DB_
         db.execSQL("""CREATE TABLE IF NOT EXISTS media_seen (
             path TEXT NOT NULL, characterId INTEGER NOT NULL, keyHash TEXT NOT NULL,
             ts INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(path, characterId, keyHash))""")
+        db.execSQL("""CREATE TABLE IF NOT EXISTS moment_react (
+            momentId INTEGER NOT NULL, characterId INTEGER NOT NULL, kind TEXT NOT NULL,
+            ts INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(momentId, characterId, kind))""")
     }
 
     /** v0.1.7 新增表 */
@@ -375,6 +380,6 @@ class MoonboxDb(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, DB_
 
     companion object {
         private const val DB_NAME = "moonbox.db"
-        private const val DB_VERSION = 13
+        private const val DB_VERSION = 14
     }
 }
