@@ -287,6 +287,34 @@ fun SettingsScreen(repo: Repository, onBack: () -> Unit, onPush: (Detail) -> Uni
     var affOn by remember { mutableStateOf(repo.affinityEnabled()) }
     var autoModel by remember { mutableStateOf(repo.autoUseModel()) }
     var delayed by remember { mutableStateOf(repo.replyDelayed()) }
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    var bgRun by remember { mutableStateOf(repo.backgroundRun()) }
+    val notifPerm = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            repo.setBackgroundRun(true); bgRun = true
+            com.moonbox.app.service.MoonboxFg.start(ctx)
+        } else {
+            repo.setBackgroundRun(false); bgRun = false
+        }
+    }
+
+    fun applyBgRun(on: Boolean) {
+        bgRun = on
+        repo.setBackgroundRun(on)
+        if (on) {
+            val needPerm = android.os.Build.VERSION.SDK_INT >= 33 &&
+                    androidx.core.content.ContextCompat.checkSelfPermission(
+                        ctx, android.Manifest.permission.POST_NOTIFICATIONS
+                    ) != android.content.pm.PackageManager.PERMISSION_GRANTED
+            if (needPerm) notifPerm.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+            else com.moonbox.app.service.MoonboxFg.start(ctx)
+        } else {
+            com.moonbox.app.service.MoonboxFg.stop(ctx)
+        }
+        onChanged()
+    }
     var friendShape by remember { mutableStateOf(repo.friendAvatarShape()) }
     var groupShape by remember { mutableStateOf(repo.groupAvatarShape()) }
     var notifOn by remember { mutableStateOf(true) }
@@ -309,6 +337,12 @@ fun SettingsScreen(repo: Repository, onBack: () -> Unit, onPush: (Detail) -> Uni
             item { SwitchRow("稍后回复", delayed) { delayed = it; repo.setReplyDelayed(it); onChanged() } }
             item {
                 Text("　关闭 = 立刻回复（你来不及补第二句）；开启 = 等 6 秒再回，期间你补的话会一起进上下文。",
+                    fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp))
+            }
+            item { SwitchRow("后台运行", bgRun) { applyBgRun(it) } }
+            item {
+                Text("　开启后通知栏会出现一条前台服务通知（显示最新消息与未读数），长按可「完全关闭软件」。关闭则划掉即完全退出。",
                     fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp))
             }

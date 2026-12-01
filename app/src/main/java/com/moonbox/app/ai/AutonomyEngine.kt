@@ -110,6 +110,65 @@ object AutonomyEngine {
         return true
     }
 
+    /** 群聊自主聊天：用户不说话，群里也会自己聊起来（每个群独立节流） */
+    suspend fun groupTick(repo: Repository): Int = withContext(Dispatchers.IO) {
+        if (!repo.autonomyEnabled()) return@withContext 0
+        var sent = 0
+        val now = System.currentTimeMillis()
+        repo.conversations().filter { it.isGroup && it.origin == 0 }.forEach { conv ->
+            if (sent >= 1) return@forEach
+            val next = repo.settingPublic("next_gc_${conv.id}", "0").toLongOrNull() ?: 0L
+            if (next <= 0L) {
+                repo.putSettingPublic("next_gc_${conv.id}", (now + (2..6).random() * 60_000L).toString())
+                return@forEach
+            }
+            if (now < next) return@forEach
+            val speakers = repo.groupMembers(conv.id)
+                .filter { it.characterId > 0 && !repo.isPassive(it.characterId) }
+            if (speakers.isEmpty()) return@forEach
+            val who = speakers.random()
+            val ch = repo.character(who.characterId) ?: return@forEach
+            val group = repo.groupInfo(conv.id) ?: return@forEach
+            val mems = repo.memories(who.characterId, false).map { it.text }
+            val kws = repo.keywords(who.characterId, false)
+            val sys = LlmClient.buildGroupSystemPrompt(
+                repo.nickname(), group, speakers, repo.characters().associateBy { it.id },
+                repo.memories(conv.id, true).map { it.text }, repo.keywords(conv.id, true),
+                mapOf(who.characterId to mems),
+                mapOf(who.characterId to kws.map { it.word })
+            ) + "\n\n现在没有人对你说的话，你要**主动开口**继续这个群的聊天（可以接上一个话题、抛新话题、回应别人）。" +
+                    "只输出「${ch.name}：内容」这一行，内容不超过 30 字。"
+            val history = repo.messages(conv.id).takeLast(12)
+            val ctx = ArrayList<LlmClient.ChatMsg>()
+            ctx.add(LlmClient.ChatMsg("system", sys))
+            history.forEach { m ->
+                val prefix = if (m.fromMe) "${repo.nickname()}：" else if (m.senderName.isNotBlank()) "${m.senderName}：" else ""
+                ctx.add(LlmClient.ChatMsg(if (m.fromMe) "user" else "assistant", prefix + m.text))
+            }
+            if (ctx.size == 1) ctx.add(LlmClient.ChatMsg("user", "（群里有点安静）"))
+
+            val line = if (repo.charAutoUseModel(who.characterId)) {
+                LlmClient.groupChatRaw(repo.effectiveModel(who.characterId), ctx)
+                    .getOrNull()
+                    ?.let { LlmClient.splitSpeakers(LlmClient.splitActions(it).text, speakers.map { s -> s.name }) }
+                    ?.firstOrNull()?.second
+            } else null
+
+            val text = line ?: listOf(
+                "刚刚想到一件事。", "你们最近在忙什么？", "群里有点安静了。", "我先说个题外话。"
+            ).random()
+            LlmClient.splitReply(text, 2).forEach { seg ->
+                repo.addMessage(conv.id, false, ch.name, ch.initial, ch.avatarPath, seg)
+            }
+            repo.logBehavior(ch.id, ch.name, "group_chat",
+                "在「${group.name}」里主动开口：${text.take(24)}")
+            repo.putSettingPublic("next_gc_${conv.id}",
+                (now + (3..8).random() * 60_000L).toString())
+            sent++
+        }
+        sent
+    }
+
     private fun doReact(repo: Repository, ch: Character, budget: Budget): Boolean {
         val list = repo.moments().filter { it.author != ch.name }
         if (list.isEmpty()) return false
@@ -122,9 +181,11 @@ object AutonomyEngine {
             return true
         }
         val line = genText(repo, ch,
-            "你在「${m.author}」的动态下留一条评论，针对内容：${m.content.take(40)}。不超过 20 字，口语化。",
+            "你在「${m.author}」的动态下留一条评论，针对内容：${m.content.take(40)}" +
+                    (if (m.images.isNotEmpty()) "（这条动态带图片）" else "") + "。不超过 20 字，口语化。",
             budget) ?: COMMENT_LINES.random()
-        repo.addComment(m.id, line)
+        // 用 AI 自己的名字评论，不能顶用户账号
+        repo.addCommentAs(m.id, ch.name, line)
         repo.logBehavior(ch.id, ch.name, "comment_moment",
             "评论了「${m.author}」的动态：$line")
         return true
@@ -156,14 +217,16 @@ object AutonomyEngine {
             return true
         }
 
-        // ② 有好感掉到很低的老朋友 → 删好友（AI 之间可以互删）
+        // ② 只因为「闹矛盾」才删好友：不是好感低就删，也不是久不回就删
         val buddies = repo.aiBuddies(ch.id)
-        val cold = buddies.firstOrNull { repo.aiAff(ch.id, it) in 0..29 }
+        val cold = buddies.firstOrNull {
+            repo.conflict(ch.id, it) >= 3 || (repo.conflict(ch.id, it) >= 2 && repo.aiAff(ch.id, it) < 25)
+        }
         if (cold != null) {
             val otherName = repo.character(cold)?.name ?: "TA"
             repo.removeAiFriend(ch.id, cold)
             repo.logBehavior(ch.id, ch.name, "remove_friend",
-                "删除了好友「$otherName」（对 TA 的好感只有 ${repo.aiAff(ch.id, cold)}）")
+                "删除了好友「$otherName」（闹了矛盾，冲突值 ${repo.conflict(ch.id, cold)}）")
             return true
         }
 
@@ -223,6 +286,10 @@ object AutonomyEngine {
         if (cold) {
             repo.bumpAiAff(ch.id, other, -6)
             repo.bumpAiAff(other, ch.id, -3)
+            // 谈崩了 → 记一次矛盾，累积到阈值才会删好友
+            repo.bumpConflict(ch.id, other, 1)
+            repo.logBehavior(ch.id, ch.name, "quarrel",
+                "和「${otherCh.name}」聊得不愉快（冲突 +1，当前 ${repo.conflict(ch.id, other)}）")
         } else {
             repo.bumpAiAff(ch.id, other, 2)
             repo.bumpAiAff(other, ch.id, 2)

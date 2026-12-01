@@ -152,7 +152,10 @@ data class ModelConfig(
     val contextLength: Long = 1_000_000L,
     val temperature: Float = 0.8f,
     /** 思考等级：default / off / low / high / max */
-    val thinkLevel: String = "default"
+    val thinkLevel: String = "default",
+    /** 模型能力：文字 / 识图 */
+    val capText: Boolean = true,
+    val capImage: Boolean = true
 )
 
 /** 生图模型配置（OpenAI 兼容 /images/generations） */

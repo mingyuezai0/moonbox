@@ -6,6 +6,7 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.*
@@ -17,6 +18,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -173,6 +175,17 @@ fun MoonboxRoot(repo: Repository, dark: Boolean, onToggleTheme: () -> Unit) {
                 // ── 详情页覆盖层：整个屏幕一层，只做一次位移，进出丝滑且不吞帧 ──
                 val shown = current ?: holdDetail
                 if (shown != null) {
+                    // 页面边缘右滑退出（覆盖所有详情页，含设置各页）
+                    Box(Modifier.fillMaxSize().pointerInput(Unit) {
+                        var acc = 0f
+                        detectHorizontalDragGestures(
+                            onDragStart = { acc = 0f },
+                            onDragEnd = { if (acc > 130f) pop() },
+                            onDragCancel = { acc = 0f }
+                        ) { change, drag ->
+                            if (change.position.x < 100f) acc += drag else acc = 0f
+                        }
+                    })
                     Surface(
                         modifier = Modifier.fillMaxSize().graphicsLayer {
                             translationX = slide * size.width

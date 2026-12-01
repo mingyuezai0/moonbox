@@ -38,26 +38,26 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
-            // 状态栏 / 导航栏随明暗主题切换配色
-            LaunchedEffect(dark) {
-                val bg = if (dark) Color.parseColor("#111114") else Color.parseColor("#F2F3F7")
+            // 状态栏 / 导航栏：开屏期跟随开屏底色，之后跟随主题
+            LaunchedEffect(dark, splash) {
+                val themeBg = if (dark) Color.parseColor("#111114") else Color.parseColor("#F2F3F7")
+                val splashBg = if (dark) Color.BLACK else Color.parseColor("#2B7FFF")
+                val bg = if (splash) splashBg else themeBg
                 window.statusBarColor = bg
                 window.navigationBarColor = bg
+                // 开屏是深色底（蓝/黑）→ 用白色图标；之后日间模式才用深色图标
+                val lightIcons = !splash && !dark
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                     window.insetsController?.apply {
-                        setSystemBarsAppearance(
-                            if (dark) 0 else android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
-                                    or android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS,
-                            android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
-                                    or android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
-                        )
+                        val mask = android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
+                        setSystemBarsAppearance(if (lightIcons) mask else 0, mask)
                     }
                 } else {
                     @Suppress("DEPRECATION")
                     run {
                         var flags = window.decorView.systemUiVisibility
-                        flags = if (dark) flags and android.view.View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR.inv()
-                        else flags or android.view.View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR
+                        flags = if (lightIcons) flags or android.view.View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR
+                        else flags and android.view.View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR.inv()
                         window.decorView.systemUiVisibility = flags
                     }
                 }
@@ -76,7 +76,7 @@ class MainActivity : ComponentActivity() {
                                 }
                             )
                         }
-                        if (splash) SplashScreen(ready = ready, onFinish = { splash = false })
+                        if (splash) SplashScreen(ready = ready, dark = dark, onFinish = { splash = false })
                     }
                 }
             }

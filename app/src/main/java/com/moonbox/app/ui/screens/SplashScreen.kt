@@ -29,7 +29,7 @@ import kotlinx.coroutines.delay
  * 显示约 1 秒后淡出并回调 onFinish；全程只在水绘阶段做缩放/透明动画，不抖动。
  */
 @Composable
-fun SplashScreen(ready: Boolean, onFinish: () -> Unit) {
+fun SplashScreen(ready: Boolean, dark: Boolean, onFinish: () -> Unit) {
     val ctx = LocalContext.current
     val ver = AppInfo.versionName(ctx)
     // 桌面同款图标：用 Drawable 画成位图，保证和启动器里显示的一模一样（自适应图标也能正确渲染）
@@ -65,13 +65,13 @@ fun SplashScreen(ready: Boolean, onFinish: () -> Unit) {
 
     if (!visible) return
 
+    val darkTheme = dark
     Box(
         Modifier.fillMaxSize()
             .graphicsLayer { alpha = fade }
             .background(
-                Brush.verticalGradient(
-                    listOf(Color(0xFF14417F), Color(0xFF2B7FFF), Color(0xFF5F9BFF))
-                )
+                if (darkTheme) Brush.verticalGradient(listOf(Color(0xFF000000), Color(0xFF0C0C10)))
+                else Brush.verticalGradient(listOf(Color(0xFF14417F), Color(0xFF2B7FFF), Color(0xFF5F9BFF)))
             ),
         contentAlignment = Alignment.Center
     ) {

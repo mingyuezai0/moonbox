@@ -77,6 +77,7 @@ fun ChatScreen(
     var showReFriend by remember { mutableStateOf(false) }
     var reFriendMsg by remember { mutableStateOf<String?>(null) }
     var viewerPath by remember { mutableStateOf<String?>(null) }
+    var docPath by remember { mutableStateOf<String?>(null) }
     var pendingBmp by remember { mutableStateOf<android.graphics.Bitmap?>(null) }
     var waitingReply by remember { mutableStateOf(false) }
     val listState = rememberLazyListState()
@@ -90,7 +91,15 @@ fun ChatScreen(
 
     LaunchedEffect(convId) {
         repo.clearUnread(convId); onChanged()
+        repo.setActiveConv(convId)
         if (messages.isNotEmpty()) listState.scrollToItem(messages.size - 1)
+    }
+    // 离开会话：清掉"正在看"，之后的新消息才会记未读
+    androidx.compose.runtime.DisposableEffect(convId) {
+        onDispose {
+            repo.setActiveConv(0)
+            repo.clearUnread(convId)
+        }
     }
 
     fun scrollBottom() = scope.launch { if (messages.isNotEmpty()) listState.animateScrollToItem(messages.size - 1) }
@@ -238,7 +247,8 @@ fun ChatScreen(
                         m = m, isGroup = isGroup,
                         shape = if (isGroup) groupShape else friendShape,
                         onLongPress = { actionMsg = m },
-                        onImageClick = { viewerPath = it }
+                        onImageClick = { viewerPath = it },
+                        onFileClick = { docPath = it }
                     )
                 }
                 // 流式输出：边生成边显示（标记行不显示）
@@ -404,6 +414,8 @@ fun ChatScreen(
 
     // 点图看大图（可缩放）
     ImageViewerDialog(viewerPath) { viewerPath = null }
+    // 点文件用内置查看器（只读）
+    DocViewerDialog(docPath) { docPath = null }
 
     // 长按菜单
     actionMsg?.let { m ->        MessageActionSheet(
@@ -483,9 +495,6 @@ private fun MessageActionSheet(
                 ActionChip(MbIcons.Copy, "复制", onCopy)
                 ActionChip(MbIcons.Quote, "引用", onQuote)
                 ActionChip(MbIcons.Star, "收藏", onFavorite)
-            }
-            Spacer(Modifier.height(6.dp))
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
                 ActionChip(MbIcons.Undo, "撤回", onRevoke)
                 ActionChip(MbIcons.Refresh, "重置", onReset)
             }
@@ -497,20 +506,21 @@ private fun MessageActionSheet(
 @Composable
 private fun ActionChip(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, onClick: () -> Unit) {
     Column(horizontalAlignment = Alignment.CenterHorizontally,
-        modifier = Modifier.clickable(onClick = onClick).padding(horizontal = 10.dp, vertical = 6.dp)) {
-        Box(Modifier.size(46.dp).clip(RoundedCornerShape(12.dp))
+        modifier = Modifier.clickable(onClick = onClick).padding(horizontal = 4.dp, vertical = 2.dp)) {
+        Box(Modifier.size(36.dp).clip(RoundedCornerShape(10.dp))
             .background(MaterialTheme.colorScheme.surfaceVariant), contentAlignment = Alignment.Center) {
-            Icon(icon, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(22.dp))
+            Icon(icon, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(17.dp))
         }
-        Spacer(Modifier.height(5.dp))
-        Text(label, fontSize = 11.5.sp)
+        Spacer(Modifier.height(3.dp))
+        Text(label, fontSize = 10.5.sp)
     }
 }
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun MessageRow(m: ChatMessage, isGroup: Boolean, shape: com.moonbox.app.data.AvatarShape,
-                       onLongPress: () -> Unit, onImageClick: (String) -> Unit = {}) {
+                       onLongPress: () -> Unit, onImageClick: (String) -> Unit = {},
+                       onFileClick: (String) -> Unit = {}) {
     if (m.isSystem) {
         Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
             Text(m.text, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center,
@@ -578,6 +588,7 @@ private fun MessageRow(m: ChatMessage, isGroup: Boolean, shape: com.moonbox.app.
                         Modifier.fillMaxWidth().widthIn(max = 220.dp)
                             .clip(RoundedCornerShape(10.dp))
                             .background(if (m.fromMe) Color(0x22FFFFFF) else MaterialTheme.colorScheme.surfaceVariant)
+                            .clickable { onFileClick(m.filePath) }
                             .padding(8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {

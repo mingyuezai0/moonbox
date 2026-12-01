@@ -281,6 +281,8 @@ fun CharacterModelPage(
     }
     var showKey by remember { mutableStateOf(false) }
     var think by remember { mutableStateOf(init.thinkLevel.ifBlank { "default" }) }
+    var capText by remember { mutableStateOf(init.capText) }
+    var capImage by remember { mutableStateOf(init.capImage) }
 
     /** 组装 ModelConfig：留空即「跟随全局」（数据层用空串 / 0 表示） */
     fun buildCfg(): ModelConfig {
@@ -304,7 +306,9 @@ fun CharacterModelPage(
             model = modelName.trim(),
             contextLength = len,
             temperature = t,
-            thinkLevel = think
+            thinkLevel = think,
+            capText = capText,
+            capImage = capImage
         )
     }
 
@@ -478,6 +482,24 @@ fun CharacterModelPage(
                     "default 不传参、由服务端决定；off/low/high/max 会附加 reasoning_effort 等字段。",
                     fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+            }
+
+            Spacer(Modifier.height(8.dp))
+            // 模型能力
+            Column(Modifier.background(MaterialTheme.colorScheme.surface).padding(16.dp)) {
+                Text("模型能力", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Spacer(Modifier.height(4.dp))
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text("文字", fontSize = 14.sp, modifier = Modifier.weight(1f))
+                    Switch(checked = capText, onCheckedChange = { capText = it })
+                }
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text("图片（识图）", fontSize = 14.sp, modifier = Modifier.weight(1f))
+                    Switch(checked = capImage, onCheckedChange = { capImage = it })
+                }
+                Spacer(Modifier.height(4.dp))
+                Text("勾选文字 = 能对话；勾选图片 = 会把图片发给模型识别。保存后生效。",
+                    fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
 
             // ── 底部按钮 ──

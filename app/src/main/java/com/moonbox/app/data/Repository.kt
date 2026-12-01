@@ -20,6 +20,9 @@ class Repository private constructor(context: Context) {
     private val cacheKw = HashMap<String, List<KeywordItem>>()
     private var cacheRelations: List<RelationEdge>? = null
 
+    /** 当前正在查看的会话（决定新消息要不要记未读） */
+    @Volatile private var activeConvId: Long = 0
+
     private fun kOf(ownerId: Long, isGroup: Boolean) = "$ownerId:${if (isGroup) 1 else 0}"
 
     private fun invalidateAll() {
@@ -57,12 +60,16 @@ class Repository private constructor(context: Context) {
         apiKey = setting("api_key", ""), baseUrl = setting("base_url", "https://api.openai.com/v1"),
         model = setting("model", ""), contextLength = setting("context_length", "1000000").toLongOrNull() ?: 1_000_000L,
         temperature = setting("temperature", "0.8").toFloatOrNull() ?: 0.8f,
-        thinkLevel = setting("think_level", "default")
+        thinkLevel = setting("think_level", "default"),
+        capText = setting("cap_text", "1") == "1",
+        capImage = setting("cap_image", "1") == "1"
     )
     fun saveModelConfig(c: ModelConfig) {
         putSetting("api_key", c.apiKey); putSetting("base_url", c.baseUrl); putSetting("model", c.model)
         putSetting("context_length", c.contextLength.toString()); putSetting("temperature", c.temperature.toString())
         putSetting("think_level", c.thinkLevel)
+        putSetting("cap_text", if (c.capText) "1" else "0")
+        putSetting("cap_image", if (c.capImage) "1" else "0")
     }
 
     // ── 角色专属：外观图 / 生图许可 / 专属模型 / 生图模型 ──
@@ -95,7 +102,9 @@ class Repository private constructor(context: Context) {
         model = setting("char_model_$characterId", ""),
         contextLength = setting("char_context_$characterId", "").toLongOrNull() ?: 0L,
         temperature = setting("char_temp_$characterId", "").toFloatOrNull() ?: 0f,
-        thinkLevel = setting("char_think_$characterId", "")
+        thinkLevel = setting("char_think_$characterId", ""),
+        capText = setting("char_cap_text_$characterId", "") != "0",
+        capImage = setting("char_cap_img_$characterId", "") != "0"
     )
 
     fun saveCharacterModel(characterId: Long, c: ModelConfig) {
@@ -105,6 +114,8 @@ class Repository private constructor(context: Context) {
         putSetting("char_context_$characterId", if (c.contextLength > 0) c.contextLength.toString() else "")
         putSetting("char_temp_$characterId", if (c.temperature > 0f) c.temperature.toString() else "")
         putSetting("char_think_$characterId", c.thinkLevel.takeIf { it != "default" } ?: "")
+        putSetting("char_cap_text_$characterId", if (c.capText) "" else "0")
+        putSetting("char_cap_img_$characterId", if (c.capImage) "" else "0")
         ProfileState.bump()
     }
 
@@ -118,7 +129,9 @@ class Repository private constructor(context: Context) {
             model = c.model.ifBlank { g.model },
             contextLength = if (c.contextLength > 0) c.contextLength else g.contextLength,
             temperature = if (c.temperature > 0f) c.temperature else g.temperature,
-            thinkLevel = c.thinkLevel.ifBlank { g.thinkLevel }
+            thinkLevel = c.thinkLevel.ifBlank { g.thinkLevel },
+            capText = c.capText && g.capText,
+            capImage = c.capImage && g.capImage
         )
     }
 
@@ -264,8 +277,10 @@ class Repository private constructor(context: Context) {
         }
         db.writableDatabase.execSQL(
             // hidden=0：被隐藏的会话只要再来消息，就重新出现在消息列表
-            "UPDATE conversation SET lastMessage=?, time=?, lastTs=?, unread=0, hidden=0 WHERE id=?",
-            arrayOf(preview, hmOf(now), now, convId))
+            // 未读：只有「不是自己发的、不是系统消息、且我没正在看这个会话」才 +1
+            "UPDATE conversation SET lastMessage=?, time=?, lastTs=?, unread=unread+?, hidden=0 WHERE id=?",
+            arrayOf(preview, hmOf(now), now,
+                if (!fromMe && !isSystem && convId != activeConvId) 1 else 0, convId))
         invalidateMsgs(convId)
         return android.database.DatabaseUtils.queryNumEntries(db.readableDatabase, "message")
     }
@@ -1032,6 +1047,83 @@ class Repository private constructor(context: Context) {
     fun nextProAt(characterId: Long) = setting("next_pro_$characterId", "0").toLongOrNull() ?: 0L
     fun setNextProAt(characterId: Long, ts: Long) { putSetting("next_pro_$characterId", ts.toString()) }
 
+    // ── 当前正在看的会话 / 未读 ──
+    fun setActiveConv(convId: Long) { activeConvId = convId }
+
+    fun unreadTotal(): Int {
+        var n = 0
+        db.readableDatabase.rawQuery("SELECT SUM(unread) FROM conversation WHERE origin=0", null)
+            .use { c -> if (c.moveToFirst()) n = c.getInt(0) }
+        return n
+    }
+
+    /** 通知栏用：最新一条收到的消息 (会话名, 预览, 时间) */
+    fun latestIncoming(): Triple<String, String, String>? {
+        db.readableDatabase.rawQuery(
+            """SELECT c.peerName, c.lastMessage, c.time FROM conversation c
+               WHERE c.origin=0 AND c.lastMessage<>'' ORDER BY c.lastTs DESC LIMIT 1""", null
+        ).use { c -> if (c.moveToFirst()) return Triple(c.getString(0), c.getString(1), c.getString(2)) }
+        return null
+    }
+
+    // ── 后台运行（前台服务）──
+    fun backgroundRun() = setting("bg_run", "0") == "1"
+    fun setBackgroundRun(v: Boolean) { putSetting("bg_run", if (v) "1" else "0") }
+
+    // ── AI 之间的「矛盾」：吵架/意见不合才会删好友 ──
+    fun conflict(aId: Long, bId: Long): Int {
+        val k = if (aId < bId) "conf_${aId}_$bId" else "conf_${bId}_$aId"
+        return setting(k, "0").toIntOrNull() ?: 0
+    }
+
+    fun bumpConflict(aId: Long, bId: Long, delta: Int = 1) {
+        val k = if (aId < bId) "conf_${aId}_$bId" else "conf_${bId}_$aId"
+        putSetting(k, (conflict(aId, bId) + delta).coerceIn(0, 9).toString())
+    }
+
+    // ── 图片 / 文件识别结果共享：同 apiKey 只识别一次 ──
+    fun keyHash(apiKey: String): String =
+        if (apiKey.isBlank()) "nokey" else Integer.toHexString(apiKey.hashCode())
+
+    fun mediaDesc(path: String, apiKey: String): String? {
+        db.readableDatabase.rawQuery(
+            "SELECT desc FROM media_desc WHERE path=? AND keyHash=?",
+            arrayOf(path, keyHash(apiKey))
+        ).use { c -> if (c.moveToFirst()) return c.getString(0) }
+        return null
+    }
+
+    fun putMediaDesc(path: String, apiKey: String, desc: String) {
+        db.writableDatabase.execSQL(
+            "INSERT OR REPLACE INTO media_desc(path,keyHash,desc,ts) VALUES(?,?,?,?)",
+            arrayOf(path, keyHash(apiKey), desc, System.currentTimeMillis()))
+    }
+
+    fun mediaSeenBy(path: String, characterId: Long, apiKey: String): Boolean {
+        db.readableDatabase.rawQuery(
+            "SELECT 1 FROM media_seen WHERE path=? AND characterId=? AND keyHash=?",
+            arrayOf(path, characterId.toString(), keyHash(apiKey))
+        ).use { c -> if (c.moveToFirst()) return true }
+        return false
+    }
+
+    fun markMediaSeen(path: String, characterId: Long, apiKey: String) {
+        db.writableDatabase.execSQL(
+            "INSERT OR REPLACE INTO media_seen(path,characterId,keyHash,ts) VALUES(?,?,?,?)",
+            arrayOf(path, characterId, keyHash(apiKey), System.currentTimeMillis()))
+    }
+
+    /** 按 AI 身份发评论（自主行为专用，不能顶用户的名字） */
+    fun addCommentAs(momentId: Long, author: String, text: String) {
+        db.writableDatabase.execSQL(
+            "INSERT INTO momentcomment(momentId,author,text,time) VALUES(?,?,?,?)",
+            arrayOf(momentId, author, text, nowHm()))
+        val n = android.database.DatabaseUtils.queryNumEntries(
+            db.readableDatabase, "momentcomment", "momentId=$momentId")
+        db.writableDatabase.execSQL("UPDATE moment SET comments=? WHERE id=?", arrayOf(n, momentId))
+        invalidateMoments()
+    }
+
     // ── 搜索 ──
     fun search(q: String): List<SearchResult> {
         val key = q.trim(); if (key.isEmpty()) return emptyList()
@@ -1065,6 +1157,10 @@ class Repository private constructor(context: Context) {
     // 设置读写走 SharedPreferences（内存缓存，避免每次重组查 SQLite）
     private fun setting(k: String, d: String): String = sp.getString(k, d) ?: d
     private fun putSetting(k: String, v: String) { sp.edit().putString(k, v).apply() }
+
+    /** 给引擎用的公开读写（节流时间等） */
+    fun settingPublic(k: String, d: String = ""): String = setting(k, d)
+    fun putSettingPublic(k: String, v: String) { putSetting(k, v) }
 
     /** 开屏期间在 IO 线程预热：迁移设置 + 把角色/会话/动态预载进内存缓存 */
     fun warmUp() {

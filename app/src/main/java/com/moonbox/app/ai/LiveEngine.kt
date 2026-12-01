@@ -1,4 +1,4 @@
-package com.moonbox.app.ai
+﻿package com.moonbox.app.ai
 
 import com.moonbox.app.data.Repository
 import kotlinx.coroutines.CoroutineScope
@@ -31,6 +31,8 @@ object LiveEngine {
             while (isActive) {
                 runCatching { ProactiveEngine.realtimeTick(repo) }
                 runCatching { AutonomyEngine.tick(repo) }
+                runCatching { AutonomyEngine.groupTick(repo) }
+                runCatching { com.moonbox.app.service.MoonboxFg.refresh(repo.context()) }
                 delay(INTERVAL_MS)
             }
         }

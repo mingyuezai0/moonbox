@@ -104,6 +104,8 @@ class MoonboxDb(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, DB_
             try { db.execSQL("ALTER TABLE message ADD COLUMN fileName TEXT NOT NULL DEFAULT ''") } catch (_: Throwable) { }
             try { db.execSQL("ALTER TABLE message ADD COLUMN fileSize TEXT NOT NULL DEFAULT ''") } catch (_: Throwable) { }
         }
+        // v0.2.2：图片/文件识别结果共享（同 apiKey 只识别一次）
+        if (oldVersion < 13) ensureV10Tables(db)
     }
 
     /** AI 之间的单向好感：a 对 b 的看法；没写就是不认识 */
@@ -140,6 +142,12 @@ class MoonboxDb(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, DB_
             aId INTEGER NOT NULL, bId INTEGER NOT NULL, score INTEGER NOT NULL DEFAULT 40,
             known INTEGER NOT NULL DEFAULT 1, ts INTEGER NOT NULL DEFAULT 0,
             PRIMARY KEY(aId, bId))""")
+        db.execSQL("""CREATE TABLE IF NOT EXISTS media_desc (
+            path TEXT NOT NULL, keyHash TEXT NOT NULL, desc TEXT NOT NULL DEFAULT '',
+            ts INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(path, keyHash))""")
+        db.execSQL("""CREATE TABLE IF NOT EXISTS media_seen (
+            path TEXT NOT NULL, characterId INTEGER NOT NULL, keyHash TEXT NOT NULL,
+            ts INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(path, characterId, keyHash))""")
     }
 
     /** v0.1.7 新增表 */
@@ -367,6 +375,6 @@ class MoonboxDb(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, DB_
 
     companion object {
         private const val DB_NAME = "moonbox.db"
-        private const val DB_VERSION = 12
+        private const val DB_VERSION = 13
     }
 }

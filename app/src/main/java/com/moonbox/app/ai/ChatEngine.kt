@@ -57,6 +57,18 @@ object ChatEngine {
             ctxMsgs.add(LlmClient.ChatMsg("user", "（我先开口）"))
         }
 
+        // 图片识别：同一 apiKey 只识别一次，结果以「画面描述」注入，不掺角色设定
+        if (cfg.capImage) {
+            val imgMsg = history.lastOrNull { it.imagePath.isNotBlank() }
+            if (imgMsg != null) {
+                runCatching {
+                    MediaVision.describeImage(repo.context(), repo, cfg, characterId, imgMsg.imagePath)
+                }.getOrNull()?.let { desc ->
+                    ctxMsgs.add(1, LlmClient.ChatMsg("system", MediaVision.asPromptLine("你", desc)))
+                }
+            }
+        }
+
         val lastUser = history.lastOrNull { it.fromMe }?.text.orEmpty()
         val raw: Result<String> = if (appear.isNotEmpty() && wantsToSee(lastUser)) {
             // 带外观图的多模态请求；模型不支持视觉时自动回退纯文本
@@ -136,6 +148,18 @@ object ChatEngine {
         }
         if (ctxMsgs.none { it.role == "user" }) {
             ctxMsgs.add(LlmClient.ChatMsg("user", "（我先开口，跟大家打个招呼）"))
+        }
+        // 群聊里的图片：适用同一个共享识别缓存
+        if (cfg.capImage) {
+            val imgMsg = history.lastOrNull { it.imagePath.isNotBlank() }
+            val viewer = speakers.firstOrNull()?.characterId ?: 0L
+            if (imgMsg != null && viewer > 0) {
+                runCatching {
+                    MediaVision.describeImage(repo.context(), repo, cfg, viewer, imgMsg.imagePath)
+                }.getOrNull()?.let { desc ->
+                    ctxMsgs.add(1, LlmClient.ChatMsg("system", MediaVision.asPromptLine("群里的人", desc)))
+                }
+            }
         }
 
         val names = speakers.map { it.name }

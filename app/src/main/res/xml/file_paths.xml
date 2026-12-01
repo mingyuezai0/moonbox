@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths>
+    <!-- 内部存储根：files/ 下所有内容（含 files/files/ 里的聊天文件与 img/ 里的图片） -->
+    <files-path name="internal" path="." />
+    <cache-path name="cache" path="." />
+</paths>

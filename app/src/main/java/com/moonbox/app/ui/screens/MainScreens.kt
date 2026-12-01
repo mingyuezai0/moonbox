@@ -84,7 +84,7 @@ fun MessagesScreen(
     onSearch: () -> Unit, onCreateGroup: () -> Unit, onAddFriend: () -> Unit,
     onChanged: () -> Unit
 ) {
-    val convs = remember(tick) { repo.visibleConversations() }
+    val convs = remember(tick, com.moonbox.app.data.DataBus.rev) { repo.visibleConversations() }
     val friendShape = remember(tick) { repo.friendAvatarShape() }
     val groupShape = remember(tick) { repo.groupAvatarShape() }
     var menuOpen by remember { mutableStateOf(false) }
@@ -234,7 +234,7 @@ private fun SwipeableConvRow(
 @Composable
 fun DiscoverScreen(repo: Repository, tick: Int, onMenu: () -> Unit, onPublish: () -> Unit,
                    onAvatar: () -> Unit, onSearch: () -> Unit, onLikeChanged: () -> Unit) {
-    val moments = remember(tick) { repo.moments() }
+    val moments = remember(tick, com.moonbox.app.data.DataBus.rev) { repo.moments() }
     Column(Modifier.fillMaxSize()) {
         MbHomeTopBar(repo, "动态", onAvatarClick = onAvatar, onMenuClick = onMenu,
             actionIcon = MbIcons.Camera, onAction = onPublish)
@@ -410,8 +410,8 @@ fun ContactsScreen(
     onAddFriend: () -> Unit, onCreateGroup: () -> Unit, onAvatar: () -> Unit, onSearch: () -> Unit
 ) {
     var tab by remember { mutableStateOf(0) }
-    val chars = remember(tick) { repo.characters() }
-    val groups = remember(tick) { repo.allGroups() }
+    val chars = remember(tick, com.moonbox.app.data.DataBus.rev) { repo.characters() }
+    val groups = remember(tick, com.moonbox.app.data.DataBus.rev) { repo.allGroups() }
     val friendShape = remember(tick) { repo.friendAvatarShape() }
     val groupShape = remember(tick) { repo.groupAvatarShape() }
     val grouped = remember(chars) { chars.groupBy { it.letter } }

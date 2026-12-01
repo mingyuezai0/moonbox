@@ -144,8 +144,20 @@ fun ModelSettingsScreen(repo: Repository, onBack: () -> Unit) {
                 }
             }
 
+            // 模型能力
+            Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface).padding(16.dp)) {
+                Text("模型能力", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Spacer(Modifier.height(4.dp))
+                SwitchRow("文字", cfg.capText) { save(cfg.copy(capText = it)) }
+                SwitchRow("图片（识图）", cfg.capImage) { save(cfg.copy(capImage = it)) }
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    "勾选文字 = 能正常对话；勾选图片 = 会把图片发给模型识别。两个都勾是默认值。",
+                    fontSize = 11.sp, lineHeight = 16.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
             Spacer(Modifier.height(8.dp))
-            SectionTitle("连接")
             Box(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface).padding(16.dp)) {
                 Button(
                     onClick = {
