@@ -55,7 +55,11 @@ data class ChatMessage(
     val quoteText: String = "",
     val quoteName: String = "",
     /** 图片消息：本地图片路径（AI 生成的图 / 用户发的图） */
-    val imagePath: String = ""
+    val imagePath: String = "",
+    /** 文件消息：本地路径 / 文件名 / 体积文本 */
+    val filePath: String = "",
+    val fileName: String = "",
+    val fileSize: String = ""
 )
 
 data class GroupInfo(
@@ -146,7 +150,9 @@ data class ModelConfig(
     val baseUrl: String = "https://api.openai.com/v1",
     val model: String = "",
     val contextLength: Long = 1_000_000L,
-    val temperature: Float = 0.8f
+    val temperature: Float = 0.8f,
+    /** 思考等级：default / off / low / high / max */
+    val thinkLevel: String = "default"
 )
 
 /** 生图模型配置（OpenAI 兼容 /images/generations） */
@@ -171,6 +177,31 @@ sealed class SearchResult {
 
 /** AI 对另一个 AI 的单向好感 / 是否认识：score -1 表示不认识 */
 data class AiAff(val aId: Long, val bId: Long, val score: Int, val known: Boolean, val ts: Long)
+
+/** 上下文使用情况 */
+data class ContextStat(
+    val usedTokens: Int,
+    val limitTokens: Long,
+    val cachedTokens: Int,
+    val messageCount: Int
+) {
+    val percent: Int
+        get() = if (limitTokens <= 0) 0 else ((usedTokens * 100.0) / limitTokens).toInt().coerceIn(0, 100)
+    val cacheHitPercent: Int
+        get() = if (usedTokens <= 0) 0 else ((cachedTokens * 100.0) / usedTokens).toInt().coerceIn(0, 100)
+}
+
+/** 模型思考等级 */
+object ThinkLevel {
+    val ALL = listOf("default", "off", "low", "high", "max")
+    fun label(v: String) = when (v) {
+        "off" -> "关闭思考"
+        "low" -> "低"
+        "high" -> "高"
+        "max" -> "最高"
+        else -> "默认"
+    }
+}
 
 /** AI 一手做出的、用户平时看不见的行为（视角监控的数据源） */
 data class AiBehavior(

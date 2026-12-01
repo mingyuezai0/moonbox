@@ -8,6 +8,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -279,6 +280,7 @@ fun CharacterModelPage(
         mutableStateOf(if (init.temperature > 0f) init.temperature.toString() else "")
     }
     var showKey by remember { mutableStateOf(false) }
+    var think by remember { mutableStateOf(init.thinkLevel.ifBlank { "default" }) }
 
     /** 组装 ModelConfig：留空即「跟随全局」（数据层用空串 / 0 表示） */
     fun buildCfg(): ModelConfig {
@@ -301,7 +303,8 @@ fun CharacterModelPage(
             baseUrl = baseUrl.trim(),
             model = modelName.trim(),
             contextLength = len,
-            temperature = t
+            temperature = t,
+            thinkLevel = think
         )
     }
 
@@ -441,6 +444,38 @@ fun CharacterModelPage(
                 Spacer(Modifier.height(6.dp))
                 Text(
                     "0 ~ 2，越大越发散；写 0 也按「跟随全局」处理。",
+                    fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+
+            Spacer(Modifier.height(8.dp))
+            // 思考等级
+            Column(Modifier.background(MaterialTheme.colorScheme.surface).padding(16.dp)) {
+                Text("思考等级", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Spacer(Modifier.height(8.dp))
+                Row(
+                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    com.moonbox.app.data.ThinkLevel.ALL.forEach { lv ->
+                        val sel = if (lv == "default") (think == "default" || think.isBlank()) else think == lv
+                        Box(
+                            Modifier.clip(RoundedCornerShape(12.dp))
+                                .background(if (sel) MaterialTheme.colorScheme.primary
+                                else MaterialTheme.colorScheme.surfaceVariant)
+                                .clickable { think = lv }
+                                .padding(horizontal = 12.dp, vertical = 7.dp)
+                        ) {
+                            Text(
+                                com.moonbox.app.data.ThinkLevel.label(lv), fontSize = 12.sp,
+                                color = if (sel) Color.White else MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    "default 不传参、由服务端决定；off/low/high/max 会附加 reasoning_effort 等字段。",
                     fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }

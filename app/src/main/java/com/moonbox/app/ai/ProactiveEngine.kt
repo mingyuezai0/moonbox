@@ -6,14 +6,17 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 /**
- * 主动消息引擎：模拟真人「想起你 → 发条消息」的节奏。
+ * 主动消息引擎（实时版）。
  *
- * 规则（越不回越少发、还会掉好感）：
- *  - 距上次互动 < 10 分钟：不动
- *  - 第一次主动：距上次互动超过 10~30 分钟（随机）
- *  - 已经发过 1~2 条没被回：要等到 45 分钟以上
- *  - 已经发过 3 条以上：要等 4 小时，并且好感度 -1
- *  - 关闭自主性（被动）的角色永远不会主动发消息
+ * 不再依赖"重开 App"：由 [LiveEngine] 每 15 秒调用一次，按每个角色的
+ * `nextProAt` 时间点判断该不该发。
+ *
+ * 频率由性格决定（[Repository.sociality]）：
+ *  - 很热情（话痨/元气/爽朗）→ 6~14 分钟就可能来一条
+ *  - 中性 → 12~25 分钟
+ *  - 偏内向 → 25~50 分钟
+ *  - 很沉默 → 45~90 分钟
+ * 你不回，间隔会翻倍（×2、×4），并扣好感度；你一回话，立刻恢复热情档位。
  */
 object ProactiveEngine {
 
@@ -25,11 +28,16 @@ object ProactiveEngine {
         "外面在下雨，你那边呢。",
         "很久没说话了，还好吗？"
     )
+    private val FOLLOW_UPS = listOf(
+        "还在吗？", "我这边没什么事，就是问问你。", "你要是有空再回我就好。",
+        "刚又想起你说的那句。", "算了，你忙吧。"
+    )
 
     /** 每轮最多让几个角色主动发消息 */
     private const val MAX_PER_RUN = 2
 
-    suspend fun tick(repo: Repository, force: Boolean = false): Int = withContext(Dispatchers.IO) {
+    /** 由 LiveEngine 定时调用 */
+    suspend fun realtimeTick(repo: Repository): Int = withContext(Dispatchers.IO) {
         if (!repo.autonomyEnabled()) return@withContext 0
         val now = System.currentTimeMillis()
         var sent = 0
@@ -37,55 +45,76 @@ object ProactiveEngine {
 
         repo.characters().forEach { ch ->
             if (sent >= MAX_PER_RUN) return@forEach
-            if (repo.isPassive(ch.id)) return@forEach          // 被动：只回不主动
-            // 必须已经有过私聊会话
+            if (repo.isPassive(ch.id)) return@forEach
             val conv = repo.conversations().firstOrNull {
                 it.characterId == ch.id && !it.isGroup && it.origin == 0
             } ?: return@forEach
 
-            val last = repo.lastInteract(ch.id)
-            if (last <= 0L) {
-                // 从没聊过：先记一次时间，别一上来就发
-                repo.setLastInteract(ch.id, now)
+            val sociality = repo.sociality(ch.id)
+            var next = repo.nextProAt(ch.id)
+            if (next <= 0L) {
+                // 首次排期：热情的人很快就来，内向的人要久一点
+                repo.setNextProAt(ch.id, now + firstDelayMs(sociality))
                 return@forEach
             }
-            val idle = now - last
+            if (now < next) return@forEach
+
             val n = repo.proactiveCount(ch.id)
-
-            val threshold = when {
-                n <= 0 -> (10..30).random() * 60_000L
-                n <= 2 -> 45 * 60_000L
-                else -> 4 * 60 * 60_000L
-            }
-            if (!force && idle < threshold) return@forEach
-
-            // 越往后越不想发：前两条必发，后面按概率
-            if (n >= 1 && !force && (0..(n + 1)).random() > 1) return@forEach
-
             val text: String = run {
                 if (repo.charAutoUseModel(ch.id) && modelCalls < 2) {
                     val gen = generate(repo, ch, n)
                     if (gen != null) { modelCalls++; return@run gen }
                 }
-                if (n == 0) OPENERS.random()
-                else listOf("还在吗？", "我这边没什么事，就是问问你。", "你要是有空再回我就好。").random()
+                if (n == 0) OPENERS.random() else FOLLOW_UPS.random()
             }
 
             repo.addMessage(conv.id, false, ch.name, ch.initial, ch.avatarPath, text)
             repo.setProactiveCount(ch.id, n + 1)
-            repo.setLastInteract(ch.id, now)
-            repo.logBehavior(ch.id, ch.name, "proactive_msg", "主动给你发了消息：$text")
-            // 连发 3 条以上还没被回，掉好感
+            repo.logBehavior(ch.id, ch.name, "proactive_msg",
+                "主动给你发了消息（性格温度 $sociality）：$text")
+
             if (n + 1 >= 3 && repo.affinityEnabled()) {
                 repo.bumpAffinity(ch.id, -1)
                 repo.logBehavior(ch.id, ch.name, "affinity_down", "你一直没有回，TA 有点失落（好感度 -1）")
             }
+            // 排下一次：没被回就翻倍
+            val base = gapMs(sociality)
+            val factor = when {
+                n <= 0 -> 1L
+                n == 1 -> 2L
+                else -> 4L
+            }
+            repo.setNextProAt(ch.id, now + base * factor)
             sent++
         }
         sent
     }
 
-    /** 让模型自己写一句主动消息；失败返回 null 由调用方用内置语料 */
+    private fun firstDelayMs(sociality: Int): Long =
+        when {
+            sociality >= 75 -> (2..6).random() * 60_000L
+            sociality >= 55 -> (4..10).random() * 60_000L
+            sociality >= 35 -> (8..18).random() * 60_000L
+            else -> (15..30).random() * 60_000L
+        }
+
+    private fun gapMs(sociality: Int): Long = when {
+        sociality >= 75 -> (6..14).random() * 60_000L
+        sociality >= 55 -> (12..25).random() * 60_000L
+        sociality >= 35 -> (25..50).random() * 60_000L
+        else -> (45..90).random() * 60_000L
+    }
+
+    /** 用户发消息后调用：立刻恢复热情档，重新排下一次 */
+    fun onUserSpoke(repo: Repository, characterId: Long) {
+        repo.setProactiveCount(characterId, 0)
+        repo.setLastInteract(characterId, System.currentTimeMillis())
+        repo.setNextProAt(characterId, System.currentTimeMillis() + gapMs(repo.sociality(characterId)))
+    }
+
+    /** 兼容旧调用 */
+    suspend fun tick(repo: Repository, force: Boolean = false): Int = realtimeTick(repo)
+
     private fun generate(repo: Repository, ch: Character, sentCount: Int): String? {
         val cfg = repo.effectiveModel(ch.id)
         if (cfg.apiKey.isBlank() || cfg.model.isBlank()) return null
@@ -94,8 +123,8 @@ object ProactiveEngine {
         val me = repo.nickname()
         val sys = LlmClient.buildSystemPrompt(me, ch, mems, kws, repo.appearance(ch.id).size) +
                 "\n\n现在你要主动给「$me」发一条消息，主动开启话题。" +
-                if (sentCount == 0) "这是你主动找 TA，别太热情，像日常随口一问，1 句，不超过 25 字。"
-                else "你之前主动发过 $sentCount 条，对方还没回。这条要更短、更留余地，1 句，不超过 20 字。"
+                if (sentCount == 0) "像日常随口一问，1 句，不超过 25 字。"
+                else "你之前主动发过 $sentCount 条，对方还没回。这条要更短、更留余地，不超过 20 字。"
         return LlmClient.chatRaw(cfg, listOf(
             LlmClient.ChatMsg("system", sys),
             LlmClient.ChatMsg("user", "（现在，主动发一条消息）")

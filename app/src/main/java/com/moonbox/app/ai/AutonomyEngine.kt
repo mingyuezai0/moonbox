@@ -17,7 +17,7 @@ import kotlinx.coroutines.withContext
  */
 object AutonomyEngine {
 
-    private const val THROTTLE_MS = 4 * 60 * 1000L
+    private const val THROTTLE_MS = 90 * 1000L
     /** 每轮最多用几次模型（控制额度） */
     private class Budget(var left: Int)
 
@@ -111,7 +111,10 @@ object AutonomyEngine {
     }
 
     private fun doReact(repo: Repository, ch: Character, budget: Budget): Boolean {
-        val m = repo.moments().filter { it.author != ch.name }.randomOrNull() ?: return false
+        val list = repo.moments().filter { it.author != ch.name }
+        if (list.isEmpty()) return false
+        // 优先互动最新的动态（用户刚发的就能很快收到反应）
+        val m = if (list.size > 2 && (0..2).random() != 0) list.first() else list.random()
         if (!m.liked) {
             repo.toggleLike(m.id, true)
             repo.logBehavior(ch.id, ch.name, "like_moment",

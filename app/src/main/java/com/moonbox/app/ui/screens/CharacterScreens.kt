@@ -46,6 +46,8 @@ fun CharacterDetailScreen(
     val ctx = LocalContext.current
     var editingBmp by remember { mutableStateOf<Bitmap?>(null) }
     var editingTarget by remember { mutableStateOf("bg") }
+    var showExport by remember { mutableStateOf(false) }
+    var exportMsg by remember { mutableStateOf<String?>(null) }
 
     fun onPicked(uri: android.net.Uri?, target: String) {
         uri ?: return
@@ -147,11 +149,33 @@ fun CharacterDetailScreen(
                 CharMenuRow("聊天背景", if (ch.chatBgPath.isBlank()) "未设置" else "已设置") {
                     showInfo = false; pickChatBg.launch("image/*")
                 }
-                CharMenuRow("角色设置", "头像 / 名字 / 人设 / 记忆 / 关键词") {
-                    showInfo = false; onSettings()
+                CharMenuRow("导出角色卡", "md / txt / json / 酒馆 PNG") {
+                    showInfo = false; showExport = true
                 }
             },
             buttons = { MbTextButton("关闭") { showInfo = false } })
+    }
+
+    // 导出角色卡
+    if (showExport) {
+        MbDialog(onDismiss = { showExport = false }, title = "导出角色卡",
+            content = {
+                Text("选择格式。酒馆 PNG 可以直接被 SillyTavern 等工具读取。",
+                    fontSize = 12.5.sp, lineHeight = 19.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Spacer(Modifier.height(10.dp))
+                com.moonbox.app.util.CharacterCard.Format.values().forEach { f ->
+                    CharMenuRow(f.label, ".${f.ext}") {
+                        val p = com.moonbox.app.util.CharacterCard.export(ctx, repo, characterId, f)
+                        exportMsg = if (p != null) "已导出：$p" else "导出失败"
+                    }
+                }
+                exportMsg?.let {
+                    Spacer(Modifier.height(8.dp))
+                    Text(it, fontSize = 12.sp, color = MaterialTheme.colorScheme.primary)
+                }
+            },
+            buttons = { MbTextButton("关闭") { showExport = false; exportMsg = null } })
     }
 
     editingBmp?.let { bmp ->

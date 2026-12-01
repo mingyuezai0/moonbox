@@ -88,6 +88,45 @@ object ImageUtil {
         if (path.isBlank()) return
         bmpCache.snapshot().keys.filter { it.startsWith("$path@") }.forEach { bmpCache.remove(it) }
     }
+
+    /**
+     * 把任意类型的文件原样复制到内部存储（不限格式、不限体积，流式复制）。
+     * 文件名保持原样，重名时加时间戳前缀。
+     */
+    fun copyAnyFile(context: Context, uri: Uri, prefix: String): String? {
+        return try {
+            val dir = File(context.filesDir, "files").apply { mkdirs() }
+            var name = "file"
+            try {
+                context.contentResolver.query(uri, null, null, null, null)?.use { c ->
+                    val idx = c.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME)
+                    if (idx >= 0 && c.moveToFirst()) {
+                        val n = c.getString(idx)
+                        if (!n.isNullOrBlank()) name = n
+                    }
+                }
+            } catch (_: Throwable) { }
+            val safe = name.replace(Regex("[\\\\/:*?\"<>|]"), "_")
+            val target = File(dir, "${prefix}_${System.currentTimeMillis()}_$safe")
+            val input = context.contentResolver.openInputStream(uri)
+            if (input == null) return null
+            input.use { ins -> FileOutputStream(target).use { out -> ins.copyTo(out, 64 * 1024) } }
+            target.absolutePath
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    /** 人类可读体积 */
+    fun humanSize(path: String): String = try {
+        val len = File(path).length()
+        when {
+            len >= 1024L * 1024 * 1024 -> String.format("%.1f GB", len / 1024.0 / 1024 / 1024)
+            len >= 1024L * 1024 -> String.format("%.1f MB", len / 1024.0 / 1024)
+            len >= 1024L -> String.format("%.0f KB", len / 1024.0)
+            else -> "$len B"
+        }
+    } catch (_: Throwable) { "" }
 }
 
 /** 头像：支持圆形/方形，有图用图，无图用首字 */

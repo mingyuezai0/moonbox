@@ -75,11 +75,25 @@ object ChatEngine {
 
         raw.onSuccess { text ->
             val turn = LlmClient.splitActions(text)
-            repo.addMessage(convId, false, ch.name, ch.initial, ch.avatarPath, turn.text)
+            repo.setUsage(convId, LlmClient.lastPromptTokens, LlmClient.lastCachedTokens)
+            // 模仿真人：把一大段拆成最多 5 条短消息，时间戳依次错开
+            val segs = LlmClient.splitReply(turn.text, 5).ifEmpty { listOf(turn.text) }
+            val base = System.currentTimeMillis()
+            segs.forEachIndexed { i, seg ->
+                val ts = base - (segs.size - 1 - i) * 1200L
+                repo.addMessage(convId, false, ch.name, ch.initial, ch.avatarPath, seg, ts = if (i == 0) ts else ts)
+            }
             // 有来有回：更新互动时间、清零主动计数、好感度小幅上涨
             repo.setLastInteract(characterId, System.currentTimeMillis())
             repo.setProactiveCount(characterId, 0)
             if (repo.affinityEnabled()) repo.bumpAffinity(characterId, 1)
+            // 上下文超阈值自动压缩
+            val stat = repo.contextStat(convId, cfg.contextLength)
+            if (stat.percent >= repo.compressThreshold()) {
+                repo.compressContext(convId, 8)
+                repo.logBehavior(characterId, ch.name, "ctx_compress",
+                    "上下文达到 ${stat.percent}%，自动压缩了较早的对话")
+            }
             val rest = applyAndDraw(repo, turn.actions, characterId, false, ch, convId, ch.name, ch.initial,
                 allowChatImage = repo.genPerms(characterId).first,
                 allowMomentImage = repo.genPerms(characterId).third)
@@ -129,11 +143,15 @@ object ChatEngine {
         r.onSuccess { raw ->
             val turn = LlmClient.splitActions(raw)
             val lines = LlmClient.splitSpeakers(turn.text, names)
+            repo.setUsage(convId, LlmClient.lastPromptTokens, LlmClient.lastCachedTokens)
             lines.forEach { (name, content) ->
                 val mem = members.firstOrNull { it.name == name }
                 val ch = mem?.let { allChars[it.characterId] }
-                repo.addMessage(convId, false, name, mem?.initial ?: name.take(1),
-                    ch?.avatarPath ?: "", content)
+                // 群聊每人最多拆 3 条，避免刷屏
+                LlmClient.splitReply(content, 3).ifEmpty { listOf(content) }.forEach { seg ->
+                    repo.addMessage(convId, false, name, mem?.initial ?: name.take(1),
+                        ch?.avatarPath ?: "", seg)
+                }
             }
             // 动作记在群里；生图/动态归最先发言的角色
             val speaker = lines.firstOrNull()?.first

@@ -37,6 +37,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.moonbox.app.ai.ChatEngine
 import com.moonbox.app.data.ChatMessage
+import com.moonbox.app.data.DataBus
 import com.moonbox.app.data.Repository
 import com.moonbox.app.ui.MbIcons
 import com.moonbox.app.util.AvatarView
@@ -60,7 +61,8 @@ fun formatTime(ts: Long): String {
 @Composable
 fun ChatScreen(
     repo: Repository, convId: Long,
-    onBack: () -> Unit, onOpenSettings: () -> Unit, animOn: Boolean, onChanged: () -> Unit
+    onBack: () -> Unit, onOpenSettings: () -> Unit, animOn: Boolean, onChanged: () -> Unit,
+    onOpenContext: () -> Unit = {}
 ) {
     var tick by remember { mutableStateOf(0) }
     val conv = remember(convId, tick) { repo.conversation(convId) }
@@ -74,6 +76,9 @@ fun ChatScreen(
     var streamText by remember { mutableStateOf("") }
     var showReFriend by remember { mutableStateOf(false) }
     var reFriendMsg by remember { mutableStateOf<String?>(null) }
+    var viewerPath by remember { mutableStateOf<String?>(null) }
+    var pendingBmp by remember { mutableStateOf<android.graphics.Bitmap?>(null) }
+    var waitingReply by remember { mutableStateOf(false) }
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
     val ctx = LocalContext.current
@@ -91,22 +96,42 @@ fun ChatScreen(
     fun scrollBottom() = scope.launch { if (messages.isNotEmpty()) listState.animateScrollToItem(messages.size - 1) }
     fun reload() { messages = repo.messages(convId) }
 
-    fun doSend(textOverride: String? = null) {
-        val text = (textOverride ?: input).trim()
-        if (text.isBlank() || sending) return
-        // 非好友不能私聊（群聊 / 动态不受影响）
-        val cid = conv?.characterId ?: 0L
-        if (!isGroup && cid > 0 && !repo.canDmAi(cid)) {
-            showReFriend = true
-            return
+    // 图片 / 文件 选择器（真发出去，不再只发一行文字）
+    val pickImage = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.GetContent()) { uri ->
+        uri?.let {
+            val b = ImageUtil.loadFromUri(ctx, it)
+            if (b != null) pendingBmp = b
         }
-        val q = quote
-        repo.addMessage(convId, true, repo.nickname(), "月", "", text,
-            quoteText = q?.text ?: "", quoteName = q?.senderName ?: "")
-        // 有来有回：记录互动时间、清零主动计数
-        if (!isGroup && cid > 0) repo.markUserSpoke(cid)
-        reload(); input = ""; quote = null
-        scrollBottom()
+    }
+    val pickFile = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.GetContent()) { uri ->
+        uri?.let { u ->
+            val p = ImageUtil.copyAnyFile(ctx, u, "file_${convId}")
+            if (p != null) {
+                repo.addMessage(convId, true, repo.nickname(), "月", "", "",
+                    filePath = p, fileName = p.substringAfterLast('/'),
+                    fileSize = ImageUtil.humanSize(p))
+                reload(); onChanged(); scrollBottom()
+            } else errMsg = "文件读取失败"
+        }
+    }
+
+    // 实时：AI 在后台产生的新消息立刻出现在当前会话
+    val busRev = DataBus.rev
+    LaunchedEffect(convId, busRev) {
+        val fresh = repo.messages(convId)
+        if (fresh.size != messages.size) {
+            messages = fresh
+            if (sending) scrollBottom()
+        }
+    }
+
+    // 稍后回复用的延迟任务
+    var replyJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+
+    fun launchReply() {
+        if (sending) return
         sending = true; errMsg = null; streamText = ""
         scope.launch {
             val characterId = conv?.characterId ?: 0L
@@ -118,10 +143,39 @@ fun ChatScreen(
             streamText = ""
             if (r.isFailure) errMsg = r.exceptionOrNull()?.message ?: "请求失败"
             reload(); onChanged(); scrollBottom()
-            // 顺带跑一次 AI 自主行为（内部有节流，不会每次都动）
             kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                 runCatching { com.moonbox.app.ai.AutonomyEngine.tick(repo) }
             }
+        }
+    }
+
+    fun sendAttachment(setter: () -> Unit) { setter(); scrollBottom() }
+
+    fun doSend(textOverride: String? = null) {
+        val text = (textOverride ?: input).trim()
+        if (text.isBlank() || sending) return
+        val cid = conv?.characterId ?: 0L
+        if (!isGroup && cid > 0 && !repo.canDmAi(cid)) { showReFriend = true; return }
+        val q = quote
+        repo.addMessage(convId, true, repo.nickname(), "月", "", text,
+            quoteText = q?.text ?: "", quoteName = q?.senderName ?: "")
+        if (!isGroup && cid > 0) {
+            repo.markUserSpoke(cid)
+            // 你一回话，立刻恢复"热情"档位并重排下一次主动消息
+            com.moonbox.app.ai.ProactiveEngine.onUserSpoke(repo, cid)
+        }
+        reload(); input = ""; quote = null
+        scrollBottom()
+        if (!isGroup && repo.replyDelayed()) {
+            // 稍后回复：等 6 秒，你还能补几句，一起进上下文
+            waitingReply = true
+            replyJob?.cancel()
+            replyJob = scope.launch {
+                kotlinx.coroutines.delay(6000)
+                if (waitingReply) { waitingReply = false; launchReply() }
+            }
+        } else {
+            launchReply()
         }
     }
 
@@ -183,7 +237,8 @@ fun ChatScreen(
                     MessageRow(
                         m = m, isGroup = isGroup,
                         shape = if (isGroup) groupShape else friendShape,
-                        onLongPress = { actionMsg = m }
+                        onLongPress = { actionMsg = m },
+                        onImageClick = { viewerPath = it }
                     )
                 }
                 // 流式输出：边生成边显示（标记行不显示）
@@ -264,8 +319,9 @@ fun ChatScreen(
                         enter = expandVertically(tween(dur)) + fadeIn(tween(dur)),
                         exit = shrinkVertically(tween(dur)) + fadeOut(tween(dur))) {
                         MorePanel(isGroup = isGroup,
-                            onImage = { moreOpen = false; doSend("［图片］") },
-                            onFile = { moreOpen = false; doSend("［文件］") },
+                            onContext = { moreOpen = false; onOpenContext() },
+                            onImage = { moreOpen = false; pickImage.launch("image/*") },
+                            onFile = { moreOpen = false; pickFile.launch("*/*") },
                             onDice = { moreOpen = false; doSend("🎲 ${(1..6).random()}") },
                             onVoice = { moreOpen = false })
                     }
@@ -332,6 +388,23 @@ fun ChatScreen(
             })
     }
 
+    // 图片编辑后再发送
+    pendingBmp?.let { bmp ->
+        ImageEditDialog(bmp, aspect = 4f / 3f,
+            onDismiss = { pendingBmp = null },
+            onDone = { cropped ->
+                val p = ImageUtil.saveEdited(ctx, cropped, "chat_${convId}")
+                if (p != null) {
+                    repo.addMessage(convId, true, repo.nickname(), "月", "", "", imagePath = p)
+                    reload(); onChanged(); scrollBottom()
+                }
+                pendingBmp = null
+            })
+    }
+
+    // 点图看大图（可缩放）
+    ImageViewerDialog(viewerPath) { viewerPath = null }
+
     // 长按菜单
     actionMsg?.let { m ->        MessageActionSheet(
             message = m,
@@ -343,21 +416,39 @@ fun ChatScreen(
             },
             onQuote = { quote = m; actionMsg = null },
             onRevoke = { repo.revokeMessage(m.id, convId); reload(); onChanged(); actionMsg = null },
-            onReset = { repo.resetFromMessage(m.id, convId); reload(); onChanged(); actionMsg = null }
+            onReset = { repo.resetFromMessage(m.id, convId); reload(); onChanged(); actionMsg = null },
+            onFavorite = {
+                val title = when {
+                    m.imagePath.isNotBlank() -> "图片 · ${conv?.peerName ?: "聊天"}"
+                    m.filePath.isNotBlank() -> m.fileName.ifBlank { "文件" }
+                    else -> "消息 · ${conv?.peerName ?: "聊天"}"
+                }
+                val summary = when {
+                    m.imagePath.isNotBlank() -> m.imagePath
+                    m.filePath.isNotBlank() -> m.filePath
+                    else -> m.text
+                }
+                repo.addFavorite(title, summary)
+                actionMsg = null
+                reFriendMsg = "已收藏"
+            }
         )
     }
 }
 
 @Composable
-private fun MorePanel(isGroup: Boolean, onImage: () -> Unit, onFile: () -> Unit,
-                      onDice: () -> Unit, onVoice: () -> Unit) {
+private fun MorePanel(isGroup: Boolean, onContext: () -> Unit, onImage: () -> Unit,
+                      onFile: () -> Unit, onDice: () -> Unit, onVoice: () -> Unit) {
     Row(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceVariant)
         .padding(horizontal = 10.dp, vertical = 8.dp),
         horizontalArrangement = Arrangement.spacedBy(4.dp)) {
         MoreItem(MbIcons.Photo, "图片", Modifier.weight(1f), onImage)
         MoreItem(MbIcons.Doc, "文件", Modifier.weight(1f), onFile)
         MoreItem(MbIcons.Dice, "骰子", Modifier.weight(1f), onDice)
-        if (!isGroup) MoreItem(MbIcons.Mic, "语音聊天", Modifier.weight(1f), onVoice)   // 仅私聊
+        if (!isGroup) {
+            MoreItem(MbIcons.Mic, "语音聊天", Modifier.weight(1f), onVoice)
+            MoreItem(MbIcons.Book, "上下文", Modifier.weight(1f), onContext)
+        }
     }
 }
 
@@ -383,13 +474,18 @@ private fun MoreItem(
 private fun MessageActionSheet(
     message: ChatMessage,
     onDismiss: () -> Unit,
-    onCopy: () -> Unit, onQuote: () -> Unit, onRevoke: () -> Unit, onReset: () -> Unit
+    onCopy: () -> Unit, onQuote: () -> Unit, onRevoke: () -> Unit, onReset: () -> Unit,
+    onFavorite: () -> Unit
 ) {
     MbDialog(onDismiss = onDismiss, title = null,
         content = {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
                 ActionChip(MbIcons.Copy, "复制", onCopy)
                 ActionChip(MbIcons.Quote, "引用", onQuote)
+                ActionChip(MbIcons.Star, "收藏", onFavorite)
+            }
+            Spacer(Modifier.height(6.dp))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
                 ActionChip(MbIcons.Undo, "撤回", onRevoke)
                 ActionChip(MbIcons.Refresh, "重置", onReset)
             }
@@ -414,7 +510,7 @@ private fun ActionChip(icon: androidx.compose.ui.graphics.vector.ImageVector, la
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun MessageRow(m: ChatMessage, isGroup: Boolean, shape: com.moonbox.app.data.AvatarShape,
-                       onLongPress: () -> Unit) {
+                       onLongPress: () -> Unit, onImageClick: (String) -> Unit = {}) {
     if (m.isSystem) {
         Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
             Text(m.text, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center,
@@ -461,7 +557,7 @@ private fun MessageRow(m: ChatMessage, isGroup: Boolean, shape: com.moonbox.app.
                         else -> MaterialTheme.colorScheme.onSurface
                     }
                 )
-                // 图片消息（AI 生成的图 / 用户发的图）
+                // 图片消息（AI 生成的图 / 用户发的图）：点击看大图
                 if (!m.revoked && m.imagePath.isNotBlank()) {
                     val img = remember(m.imagePath) { ImageUtil.load(m.imagePath) }
                     if (img != null) {
@@ -469,9 +565,31 @@ private fun MessageRow(m: ChatMessage, isGroup: Boolean, shape: com.moonbox.app.
                         Image(
                             img.asImageBitmap(), contentDescription = "图片",
                             modifier = Modifier.widthIn(max = 180.dp).heightIn(max = 240.dp)
-                                .clip(RoundedCornerShape(10.dp)),
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable { onImageClick(m.imagePath) },
                             contentScale = ContentScale.Fit
                         )
+                    }
+                }
+                // 文件消息
+                if (!m.revoked && m.filePath.isNotBlank()) {
+                    Spacer(Modifier.height(if (m.text.isBlank()) 0.dp else 6.dp))
+                    Row(
+                        Modifier.fillMaxWidth().widthIn(max = 220.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(if (m.fromMe) Color(0x22FFFFFF) else MaterialTheme.colorScheme.surfaceVariant)
+                            .padding(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(MbIcons.Doc, null, Modifier.size(26.dp),
+                            tint = if (m.fromMe) Color.White else MaterialTheme.colorScheme.primary)
+                        Spacer(Modifier.width(8.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(m.fileName.ifBlank { "文件" }, fontSize = 12.5.sp, maxLines = 1,
+                                color = if (m.fromMe) Color.White else MaterialTheme.colorScheme.onSurface)
+                            Text(m.fileSize, fontSize = 10.5.sp,
+                                color = if (m.fromMe) Color(0xCCFFFFFF) else MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
                     }
                 }
             }

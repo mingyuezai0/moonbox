@@ -36,7 +36,8 @@ class MoonboxDb(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, DB_
             ts INTEGER NOT NULL, isSystem INTEGER NOT NULL DEFAULT 0,
             revoked INTEGER NOT NULL DEFAULT 0,
             quoteText TEXT NOT NULL DEFAULT '', quoteName TEXT NOT NULL DEFAULT '',
-            imagePath TEXT NOT NULL DEFAULT '')""")
+            imagePath TEXT NOT NULL DEFAULT '', filePath TEXT NOT NULL DEFAULT '',
+            fileName TEXT NOT NULL DEFAULT '', fileSize TEXT NOT NULL DEFAULT '')""")
         db.execSQL("""CREATE TABLE groupextra (
             convId INTEGER PRIMARY KEY NOT NULL, worldview TEXT NOT NULL DEFAULT '',
             keywords TEXT NOT NULL DEFAULT '', memory TEXT NOT NULL DEFAULT '',
@@ -96,6 +97,12 @@ class MoonboxDb(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, DB_
         if (oldVersion < 11) {
             ensureV10Tables(db)
             seedAiAff(db)
+        }
+        // v0.2.1：消息表加文件列（图片 / 文件消息）
+        if (oldVersion < 12) {
+            try { db.execSQL("ALTER TABLE message ADD COLUMN filePath TEXT NOT NULL DEFAULT ''") } catch (_: Throwable) { }
+            try { db.execSQL("ALTER TABLE message ADD COLUMN fileName TEXT NOT NULL DEFAULT ''") } catch (_: Throwable) { }
+            try { db.execSQL("ALTER TABLE message ADD COLUMN fileSize TEXT NOT NULL DEFAULT ''") } catch (_: Throwable) { }
         }
     }
 
@@ -360,6 +367,6 @@ class MoonboxDb(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, DB_
 
     companion object {
         private const val DB_NAME = "moonbox.db"
-        private const val DB_VERSION = 11
+        private const val DB_VERSION = 12
     }
 }

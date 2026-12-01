@@ -11,6 +11,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -31,7 +32,17 @@ fun AddFriendScreen(repo: Repository, onBack: () -> Unit, onCreated: (Long) -> U
     var keywords by remember { mutableStateOf("") }
     var memory by remember { mutableStateOf("") }
     var creating by remember { mutableStateOf(false) }
+    var importMsg by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    val pickCard = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.GetContent()) { uri ->
+        uri?.let {
+            val id = com.moonbox.app.util.CharacterCard.importFrom(ctx, repo, it)
+            if (id != null) { importMsg = "导入成功"; onChanged(); onCreated(id) }
+            else importMsg = "无法识别这个角色卡"
+        }
+    }
 
     Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
         DetailTopBar("添加好友", onBack, action = {
@@ -53,6 +64,28 @@ fun AddFriendScreen(repo: Repository, onBack: () -> Unit, onCreated: (Long) -> U
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)) {
             Text("给这个 AI 角色设定基本资料，创建后 TA 会主动跟你打招呼。",
                 fontSize = 12.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Spacer(Modifier.height(12.dp))
+            // 导入角色卡
+            Row(
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
+                    .background(MaterialTheme.colorScheme.primaryContainer)
+                    .clickable { pickCard.launch("*/*") }
+                    .padding(14.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(MbIcons.Doc, null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.primary)
+                Spacer(Modifier.width(10.dp))
+                Column(Modifier.weight(1f)) {
+                    Text("导入角色卡", fontSize = 14.sp, fontWeight = FontWeight.Medium,
+                        color = MaterialTheme.colorScheme.primary)
+                    Text("支持 md / txt / json / 酒馆 PNG", fontSize = 11.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+            importMsg?.let {
+                Spacer(Modifier.height(6.dp))
+                Text(it, fontSize = 12.sp, color = MaterialTheme.colorScheme.primary)
+            }
             Spacer(Modifier.height(14.dp))
 
             FieldInput("名字 *", name, { name = it }, "例如：林夕")

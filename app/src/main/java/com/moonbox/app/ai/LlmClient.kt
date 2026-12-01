@@ -23,6 +23,78 @@ object LlmClient {
 
     data class ChatMsg(val role: String, val content: String)
 
+    /** 最近一次请求的 usage（prompt tokens / cached tokens），供上下文统计使用 */
+    @Volatile var lastPromptTokens: Int = 0
+    @Volatile var lastCachedTokens: Int = 0
+
+    /** 把思考等级翻译成请求字段（不同服务商字段名不同，都带上，多数会忽略不认识的） */
+    private fun applyThinkLevel(obj: JSONObject, level: String) {
+        when (level) {
+            "off" -> {
+                obj.put("reasoning_effort", "low")
+                obj.put("enable_thinking", false)
+            }
+            "low" -> {
+                obj.put("reasoning_effort", "low")
+                obj.put("enable_thinking", true)
+            }
+            "high" -> {
+                obj.put("reasoning_effort", "medium")
+                obj.put("enable_thinking", true)
+            }
+            "max" -> {
+                obj.put("reasoning_effort", "high")
+                obj.put("enable_thinking", true)
+            }
+            else -> { }   // default：不传
+        }
+    }
+
+    /** 从响应里读 usage */
+    private fun readUsage(body: JSONObject) {
+        val u = body.optJSONObject("usage") ?: return
+        lastPromptTokens = u.optInt("prompt_tokens", lastPromptTokens)
+        val details = u.optJSONObject("prompt_tokens_details")
+        lastCachedTokens = details?.optInt("cached_tokens", 0) ?: 0
+    }
+
+    /**
+     * 把一段回复拆成最多 [max] 条短消息，模仿真人连发。
+     * 按句末标点切，太短的合并，保证像"一句一句发"。
+     */
+    fun splitReply(text: String, max: Int = 5): List<String> {
+        val t = text.trim()
+        if (t.isEmpty()) return emptyList()
+        val parts = ArrayList<String>()
+        val sb = StringBuilder()
+        for (ch in t) {
+            sb.append(ch)
+            if (ch in "。！？!?…\n") {
+                val s = sb.toString().trim('\n', ' ', '\t')
+                if (s.isNotBlank()) parts.add(s)
+                sb.clear()
+            }
+        }
+        val rest = sb.toString().trim()
+        if (rest.isNotBlank()) parts.add(rest)
+        if (parts.isEmpty()) return listOf(t)
+
+        // 太短的句子与上一句合并（<6 字）
+        val merged = ArrayList<String>()
+        parts.forEach { p ->
+            if (merged.isNotEmpty() && p.length < 6) {
+                merged[merged.size - 1] = merged.last() + p
+            } else merged.add(p)
+        }
+        // 超过 max 条：把多出来的并到最后一条
+        if (merged.size > max) {
+            val head = merged.take(max - 1)
+            val tail = merged.drop(max - 1).joinToString("")
+            return head + tail
+        }
+        return merged
+    }
+
     // ── 提示词构建 ──
 
     /** 「AI 装深沉」腔黑名单 —— 这些句子一律禁止出现在角色嘴里 */
@@ -352,6 +424,7 @@ object LlmClient {
                 put("model", cfg.model)
                 put("stream", stream)
                 if (cfg.temperature > 0) put("temperature", cfg.temperature.toDouble())
+                applyThinkLevel(this, cfg.thinkLevel)
                 put("messages", JSONArray().apply {
                     messages.forEach { m ->
                         put(JSONObject().apply { put("role", m.role); put("content", m.content) })
@@ -364,7 +437,9 @@ object LlmClient {
             val s = if (code in 200..299) conn.inputStream else conn.errorStream
             val text = BufferedReader(InputStreamReader(s, Charsets.UTF_8)).readText()
             if (code !in 200..299) return Result.failure(Exception("HTTP $code: ${text.take(300)}"))
-            Result.success(parse(JSONObject(text)))
+            val body = JSONObject(text)
+            readUsage(body)
+            Result.success(parse(body))
         } catch (e: Exception) {
             Result.failure(e)
         }
@@ -423,6 +498,7 @@ object LlmClient {
                 put("model", cfg.model)
                 put("stream", false)
                 if (cfg.temperature > 0) put("temperature", cfg.temperature.toDouble())
+                applyThinkLevel(this, cfg.thinkLevel)
                 put("messages", messages)
             }
             conn.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }
@@ -430,8 +506,10 @@ object LlmClient {
             val s = if (code in 200..299) conn.inputStream else conn.errorStream
             val text = BufferedReader(InputStreamReader(s, Charsets.UTF_8)).readText()
             if (code !in 200..299) return Result.failure(Exception("HTTP $code: ${text.take(300)}"))
+            val body = JSONObject(text)
+            readUsage(body)
             Result.success(
-                JSONObject(text).getJSONArray("choices").getJSONObject(0)
+                body.getJSONArray("choices").getJSONObject(0)
                     .getJSONObject("message").getString("content").trim()
             )
         } catch (e: Exception) {

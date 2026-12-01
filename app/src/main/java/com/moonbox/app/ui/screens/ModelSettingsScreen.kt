@@ -2,6 +2,7 @@ package com.moonbox.app.ui.screens
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -13,6 +14,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -85,6 +87,38 @@ fun ModelSettingsScreen(repo: Repository, onBack: () -> Unit) {
             SectionTitle("模型")
             SettingRow("当前模型", cfg.model.ifBlank { "未选择" }, null) { showModelPicker = true }
             SettingRow("上下文长度", formatTokens(cfg.contextLength), null) { showCtxDialog = true }
+
+            // 思考等级
+            Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface).padding(16.dp)) {
+                Text("思考等级", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Spacer(Modifier.height(8.dp))
+                Row(
+                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    com.moonbox.app.data.ThinkLevel.ALL.forEach { lv ->
+                        val sel = if (lv == "default") cfg.thinkLevel == "default" else cfg.thinkLevel == lv
+                        Box(
+                            Modifier.clip(RoundedCornerShape(12.dp))
+                                .background(if (sel) MaterialTheme.colorScheme.primary
+                                else MaterialTheme.colorScheme.surfaceVariant)
+                                .clickable { save(cfg.copy(thinkLevel = lv)) }
+                                .padding(horizontal = 12.dp, vertical = 7.dp)
+                        ) {
+                            Text(
+                                com.moonbox.app.data.ThinkLevel.label(lv), fontSize = 12.sp,
+                                color = if (sel) Color.White else MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    "default 不传参；off / low / high / max 会附加 reasoning_effort、enable_thinking 等字段，具体是否生效取决于服务商。",
+                    fontSize = 11.sp, lineHeight = 16.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
 
             // 自动识别模型
             Box(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface).padding(16.dp)) {

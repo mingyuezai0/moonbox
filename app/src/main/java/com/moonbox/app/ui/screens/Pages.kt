@@ -36,7 +36,9 @@ fun DetailHost(
             val c = repo.conversation(detail.convId)
             if (c?.isGroup == true) onPush(Detail.GroupSettings(detail.convId))
             else if (c != null && c.characterId > 0) onPush(Detail.CharacterDetail(c.characterId))
-        }, animOn, onChanged)
+        }, animOn, onChanged,
+            onOpenContext = { onPush(Detail.Context(detail.convId)) })
+        is Detail.Context -> ContextPage(repo, detail.convId, onBack) { tick++; onChanged() }
         is Detail.GroupSettings -> GroupSettingsScreen(repo, detail.convId, tick, onBack,
             { onPush(Detail.CharacterDetail(it)) },
             { tick++; onChanged() },
@@ -182,28 +184,39 @@ fun AccountPage(repo: Repository, tick: Int, onBack: () -> Unit, onChanged: () -
 
 @Composable
 fun AlbumPage(repo: Repository, onBack: () -> Unit) {
-    val albums = remember { repo.albums() }
+    val imgs = remember { repo.allImages() }
+    var viewer by remember { mutableStateOf<String?>(null) }
     Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
         DetailTopBar("相册", onBack)
-        LazyColumn(Modifier.fillMaxSize()) {
-            items(albums, key = { it.id }) { a ->
-                Row(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface).padding(16.dp),
-                    verticalAlignment = Alignment.CenterVertically) {
-                    Box(Modifier.size(54.dp).clip(RoundedCornerShape(12.dp))
-                        .background(MaterialTheme.colorScheme.primaryContainer), contentAlignment = Alignment.Center) {
-                        Icon(MbIcons.Photo, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(28.dp))
+        if (imgs.isEmpty()) {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Text("还没有图片。你和 AI 发过的图片都会汇总到这里。",
+                    fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        } else {
+            LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(4.dp)) {
+                items(imgs.chunked(3)) { row ->
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        row.forEach { p ->
+                            val bmp = remember(p) { com.moonbox.app.util.ImageUtil.load(p) }
+                            Box(
+                                Modifier.weight(1f).aspectRatio(1f).clip(RoundedCornerShape(6.dp))
+                                    .background(MaterialTheme.colorScheme.surfaceVariant)
+                                    .clickable { viewer = p }
+                            ) {
+                                if (bmp != null) androidx.compose.foundation.Image(
+                                    bmp.asImageBitmap(), null, Modifier.fillMaxSize(),
+                                    contentScale = androidx.compose.ui.layout.ContentScale.Crop)
+                            }
+                        }
+                        repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
                     }
-                    Spacer(Modifier.width(14.dp))
-                    Column(Modifier.weight(1f)) {
-                        Text(a.title, fontSize = 15.sp, fontWeight = FontWeight.Medium)
-                        Text("${a.date} · ${a.count} 张", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                    Icon(MbIcons.ChevronRight, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Spacer(Modifier.height(4.dp))
                 }
-                HorizontalDivider(Modifier.padding(start = 84.dp), color = MaterialTheme.colorScheme.outlineVariant, thickness = 0.6.dp)
             }
         }
     }
+    ImageViewerDialog(viewer) { viewer = null }
 }
 
 @Composable
@@ -231,25 +244,36 @@ fun FavoritePage(repo: Repository, onBack: () -> Unit) {
 
 @Composable
 fun FilePage(repo: Repository, onBack: () -> Unit) {
-    val files = remember { repo.files() }
+    val files = remember { repo.allFiles() }
     Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
         DetailTopBar("文件", onBack)
-        LazyColumn(Modifier.fillMaxSize()) {
-            items(files, key = { it.id }) { f ->
-                Row(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface).padding(16.dp),
-                    verticalAlignment = Alignment.CenterVertically) {
-                    Box(Modifier.size(44.dp).clip(RoundedCornerShape(10.dp)).background(Color(0xFFE8F1FF)),
-                        contentAlignment = Alignment.Center) {
-                        Icon(MbIcons.Doc, null, tint = Color(0xFF2B7FFF), modifier = Modifier.size(24.dp))
+        if (files.isEmpty()) {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Text("还没有文件。聊天里收发过的文件都会汇总到这里。",
+                    fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        } else {
+            LazyColumn(Modifier.fillMaxSize()) {
+                items(count = files.size, key = { i -> files[i].first }) { idx ->
+                    val f = files[idx]
+                    Row(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface)
+                        .padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Box(Modifier.size(44.dp).clip(RoundedCornerShape(10.dp))
+                            .background(MaterialTheme.colorScheme.primaryContainer),
+                            contentAlignment = Alignment.Center) {
+                            Icon(MbIcons.Doc, null, tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(24.dp))
+                        }
+                        Spacer(Modifier.width(12.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(f.second, fontSize = 15.sp, fontWeight = FontWeight.Medium,
+                                maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(f.third, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
                     }
-                    Spacer(Modifier.width(12.dp))
-                    Column(Modifier.weight(1f)) {
-                        Text(f.name, fontSize = 15.sp, fontWeight = FontWeight.Medium)
-                        Text("${f.size} · ${f.kind}", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                    Text(f.time, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    HorizontalDivider(Modifier.padding(start = 72.dp),
+                        color = MaterialTheme.colorScheme.outlineVariant, thickness = 0.6.dp)
                 }
-                HorizontalDivider(Modifier.padding(start = 72.dp), color = MaterialTheme.colorScheme.outlineVariant, thickness = 0.6.dp)
             }
         }
     }
@@ -262,6 +286,7 @@ fun SettingsScreen(repo: Repository, onBack: () -> Unit, onPush: (Detail) -> Uni
     var streamOn by remember { mutableStateOf(repo.streamingEnabled()) }
     var affOn by remember { mutableStateOf(repo.affinityEnabled()) }
     var autoModel by remember { mutableStateOf(repo.autoUseModel()) }
+    var delayed by remember { mutableStateOf(repo.replyDelayed()) }
     var friendShape by remember { mutableStateOf(repo.friendAvatarShape()) }
     var groupShape by remember { mutableStateOf(repo.groupAvatarShape()) }
     var notifOn by remember { mutableStateOf(true) }
@@ -281,6 +306,12 @@ fun SettingsScreen(repo: Repository, onBack: () -> Unit, onPush: (Detail) -> Uni
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp))
             }
             item { SettingRow("自主性", if (repo.autonomyEnabled()) "AI 会自己行动" else "已关闭", null) { onPush(Detail.Autonomy) } }
+            item { SwitchRow("稍后回复", delayed) { delayed = it; repo.setReplyDelayed(it); onChanged() } }
+            item {
+                Text("　关闭 = 立刻回复（你来不及补第二句）；开启 = 等 6 秒再回，期间你补的话会一起进上下文。",
+                    fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp))
+            }
             item { SwitchRow("好感度显示", affOn) { affOn = it; repo.setAffinityEnabled(it); onChanged() } }
             item {
                 Text("　开启后聊天页顶部会显示「爱心 + 好感度（0~100）」",

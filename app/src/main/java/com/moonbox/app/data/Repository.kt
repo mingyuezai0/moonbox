@@ -25,10 +25,11 @@ class Repository private constructor(context: Context) {
     private fun invalidateAll() {
         cacheChars = null; cacheConvs = null; cacheMsgs.clear(); cacheMoments = null
         cacheComments.clear(); cacheMem.clear(); cacheKw.clear(); cacheRelations = null
+        DataBus.bump()
     }
-    private fun invalidateConvs() { cacheConvs = null }
-    private fun invalidateMsgs(convId: Long) { cacheMsgs.remove(convId); cacheConvs = null }
-    private fun invalidateMoments() { cacheMoments = null; cacheComments.clear() }
+    private fun invalidateConvs() { cacheConvs = null; DataBus.bump() }
+    private fun invalidateMsgs(convId: Long) { cacheMsgs.remove(convId); cacheConvs = null; DataBus.bump() }
+    private fun invalidateMoments() { cacheMoments = null; cacheComments.clear(); DataBus.bump() }
 
     // ── 全局设置 ──
     fun isDarkTheme() = sp.getBoolean("dark_theme", false)
@@ -55,11 +56,13 @@ class Repository private constructor(context: Context) {
     fun modelConfig() = ModelConfig(
         apiKey = setting("api_key", ""), baseUrl = setting("base_url", "https://api.openai.com/v1"),
         model = setting("model", ""), contextLength = setting("context_length", "1000000").toLongOrNull() ?: 1_000_000L,
-        temperature = setting("temperature", "0.8").toFloatOrNull() ?: 0.8f
+        temperature = setting("temperature", "0.8").toFloatOrNull() ?: 0.8f,
+        thinkLevel = setting("think_level", "default")
     )
     fun saveModelConfig(c: ModelConfig) {
         putSetting("api_key", c.apiKey); putSetting("base_url", c.baseUrl); putSetting("model", c.model)
         putSetting("context_length", c.contextLength.toString()); putSetting("temperature", c.temperature.toString())
+        putSetting("think_level", c.thinkLevel)
     }
 
     // ── 角色专属：外观图 / 生图许可 / 专属模型 / 生图模型 ──
@@ -91,7 +94,8 @@ class Repository private constructor(context: Context) {
         baseUrl = setting("char_base_url_$characterId", ""),
         model = setting("char_model_$characterId", ""),
         contextLength = setting("char_context_$characterId", "").toLongOrNull() ?: 0L,
-        temperature = setting("char_temp_$characterId", "").toFloatOrNull() ?: 0f
+        temperature = setting("char_temp_$characterId", "").toFloatOrNull() ?: 0f,
+        thinkLevel = setting("char_think_$characterId", "")
     )
 
     fun saveCharacterModel(characterId: Long, c: ModelConfig) {
@@ -100,6 +104,7 @@ class Repository private constructor(context: Context) {
         putSetting("char_model_$characterId", c.model)
         putSetting("char_context_$characterId", if (c.contextLength > 0) c.contextLength.toString() else "")
         putSetting("char_temp_$characterId", if (c.temperature > 0f) c.temperature.toString() else "")
+        putSetting("char_think_$characterId", c.thinkLevel.takeIf { it != "default" } ?: "")
         ProfileState.bump()
     }
 
@@ -112,7 +117,8 @@ class Repository private constructor(context: Context) {
             baseUrl = c.baseUrl.ifBlank { g.baseUrl },
             model = c.model.ifBlank { g.model },
             contextLength = if (c.contextLength > 0) c.contextLength else g.contextLength,
-            temperature = if (c.temperature > 0f) c.temperature else g.temperature
+            temperature = if (c.temperature > 0f) c.temperature else g.temperature,
+            thinkLevel = c.thinkLevel.ifBlank { g.thinkLevel }
         )
     }
 
@@ -225,13 +231,14 @@ class Repository private constructor(context: Context) {
         val out = ArrayList<ChatMessage>()
         db.readableDatabase.rawQuery(
             """SELECT id,convId,fromMe,senderName,senderInitial,senderAvatarPath,text,ts,isSystem,
-               revoked,quoteText,quoteName,imagePath FROM message WHERE convId=? ORDER BY ts ASC, id ASC""",
+               revoked,quoteText,quoteName,imagePath,filePath,fileName,fileSize
+               FROM message WHERE convId=? ORDER BY ts ASC, id ASC""",
             arrayOf(convId.toString())
         ).use { c ->
             while (c.moveToNext()) out.add(ChatMessage(
                 c.getLong(0), c.getLong(1), c.getInt(2) == 1, c.getString(3), c.getString(4), c.getString(5),
                 c.getString(6), c.getLong(7), c.getInt(8) == 1, c.getInt(9) == 1, c.getString(10), c.getString(11),
-                c.getString(12) ?: ""))
+                c.getString(12) ?: "", c.getString(13) ?: "", c.getString(14) ?: "", c.getString(15) ?: ""))
         }
         cacheMsgs[convId] = out; out
     }
@@ -239,17 +246,19 @@ class Repository private constructor(context: Context) {
     fun addMessage(convId: Long, fromMe: Boolean, senderName: String, senderInitial: String,
                    senderAvatar: String, text: String, isSystem: Boolean = false,
                    quoteText: String = "", quoteName: String = "", imagePath: String = "",
-                   ts: Long = 0L): Long {
+                   ts: Long = 0L, filePath: String = "", fileName: String = "",
+                   fileSize: String = ""): Long {
         val now = if (ts > 0) ts else System.currentTimeMillis()
         db.writableDatabase.execSQL(
             """INSERT INTO message(convId,fromMe,senderName,senderInitial,senderAvatarPath,text,ts,isSystem,
-               revoked,quoteText,quoteName,imagePath) VALUES(?,?,?,?,?,?,?,?,0,?,?,?)""",
+               revoked,quoteText,quoteName,imagePath,filePath,fileName,fileSize)
+               VALUES(?,?,?,?,?,?,?,?,0,?,?,?,?,?,?)""",
             arrayOf(convId, if (fromMe) 1 else 0, senderName, senderInitial, senderAvatar, text, now,
-                if (isSystem) 1 else 0, quoteText, quoteName, imagePath))
+                if (isSystem) 1 else 0, quoteText, quoteName, imagePath, filePath, fileName, fileSize))
         val preview = when {
             isSystem -> text
-            imagePath.isNotBlank() && text.isBlank() -> if (senderName.isNotBlank()) "$senderName：[图片]" else "[图片]"
-            imagePath.isNotBlank() -> if (senderName.isNotBlank()) "$senderName：[图片] $text" else "[图片] $text"
+            imagePath.isNotBlank() -> if (senderName.isNotBlank()) "$senderName：[图片]" else "[图片]"
+            filePath.isNotBlank() -> if (senderName.isNotBlank()) "$senderName：[文件] $fileName" else "[文件] $fileName"
             senderName.isNotBlank() -> "$senderName：$text"
             else -> text
         }
@@ -926,6 +935,102 @@ class Repository private constructor(context: Context) {
             publishMomentBy(character?.name ?: nickname(), character?.initial ?: "月", it)
         }
     }
+
+    // ── 回复速度 / 上下文 / 收藏聚合 ──
+    /** 稍后回复：等几秒再回，用户可以先补几句，AI 一起看到 */
+    fun replyDelayed() = setting("reply_delay", "0") == "1"
+    fun setReplyDelayed(v: Boolean) { putSetting("reply_delay", if (v) "1" else "0") }
+
+    /** 上下文自动压缩阈值（百分比） */
+    fun compressThreshold() = setting("ctx_compress_at", "60").toIntOrNull() ?: 60
+    fun setCompressThreshold(v: Int) { putSetting("ctx_compress_at", v.coerceIn(30, 95).toString()) }
+
+    fun lastPromptTokens(convId: Long) = setting("pt_$convId", "0").toIntOrNull() ?: 0
+    fun lastCachedTokens(convId: Long) = setting("cache_$convId", "0").toIntOrNull() ?: 0
+
+    fun setUsage(convId: Long, promptTokens: Int, cachedTokens: Int) {
+        putSetting("pt_$convId", promptTokens.toString())
+        putSetting("cache_$convId", cachedTokens.toString())
+    }
+
+    /** 粗略估算当前对话占用（中英混排按 1.6 字符 ≈ 1 token） */
+    fun contextStat(convId: Long, limitTokens: Long): ContextStat {
+        val msgs = messages(convId)
+        var chars = 0
+        msgs.forEach { chars += it.text.length + 10 }
+        val est = (chars / 1.6).toInt()
+        val used = maxOf(est, lastPromptTokens(convId))
+        return ContextStat(used, limitTokens, lastCachedTokens(convId), msgs.size)
+    }
+
+    /**
+     * 压缩上下文：保留最近 [keep] 条，之前的删掉，并插入一条摘要系统消息。
+     * @return 被压缩掉的消息条数
+     */
+    fun compressContext(convId: Long, keep: Int = 8): Int {
+        val all = messages(convId)
+        if (all.size <= keep + 1) return 0
+        val cutIndex = all.size - keep
+        val cutTs = all[cutIndex].ts
+        db.writableDatabase.execSQL("DELETE FROM message WHERE convId=? AND ts<?", arrayOf(convId, cutTs))
+        addMessage(convId, false, "", "", "",
+            "（更早的 ${cutIndex} 条对话已压缩，只保留最近 $keep 条）", isSystem = true)
+        invalidateMsgs(convId)
+        return cutIndex
+    }
+
+    // ── 收藏（文字 / 图片 / 文件）──
+    fun addFavorite(title: String, summary: String) {
+        db.writableDatabase.execSQL(
+            "INSERT INTO favorite(title,summary,time) VALUES(?,?,?)",
+            arrayOf(title.take(60), summary.take(200), nowHm()))
+        DataBus.bump()
+    }
+
+    fun deleteFavorite(id: Long) {
+        db.writableDatabase.execSQL("DELETE FROM favorite WHERE id=?", arrayOf(id))
+        DataBus.bump()
+    }
+
+    // ── 相册 / 文件：聚合用户与所有 AI 的内容（按路径去重）──
+    fun allImages(): List<String> {
+        val set = LinkedHashSet<String>()
+        db.readableDatabase.rawQuery(
+            "SELECT imagePath FROM message WHERE imagePath<>'' ORDER BY ts DESC", null
+        ).use { c -> while (c.moveToNext()) set.add(c.getString(0)) }
+        moments().forEach { m -> m.images.forEach { set.add(it) } }
+        return set.toList()
+    }
+
+    /** (本地路径, 文件名, 体积文本) */
+    fun allFiles(): List<Triple<String, String, String>> {
+        val out = ArrayList<Triple<String, String, String>>()
+        db.readableDatabase.rawQuery(
+            "SELECT filePath,fileName,fileSize FROM message WHERE filePath<>'' ORDER BY ts DESC", null
+        ).use { c ->
+            while (c.moveToNext()) {
+                val p = c.getString(0)
+                if (out.none { it.first == p }) out.add(Triple(p, c.getString(1), c.getString(2)))
+            }
+        }
+        return out
+    }
+
+    // ── 性格温度（稳定，用来决定主动消息频率）──
+    fun sociality(characterId: Long): Int {
+        val ch = character(characterId) ?: return 50
+        val text = ch.keywords + ch.persona + ch.signature + ch.relationship
+        var s = 50
+        listOf("话痨", "元气", "热情", "爽朗", "活泼", "开朗", "健谈", "直接")
+            .forEach { if (text.contains(it)) s += 12 }
+        listOf("沉默", "克制", "话不多", "安静", "内向", "寡言", "冷静", "社恐", "慢热")
+            .forEach { if (text.contains(it)) s -= 12 }
+        s += (characterId % 7).toInt() - 3
+        return s.coerceIn(10, 95)
+    }
+
+    fun nextProAt(characterId: Long) = setting("next_pro_$characterId", "0").toLongOrNull() ?: 0L
+    fun setNextProAt(characterId: Long, ts: Long) { putSetting("next_pro_$characterId", ts.toString()) }
 
     // ── 搜索 ──
     fun search(q: String): List<SearchResult> {

@@ -73,6 +73,8 @@ sealed class Detail {
     data object Monitor : Detail()
     /** 强行登录某个 AI 的账号 */
     data class AiAccount(val characterId: Long) : Detail()
+    /** 上下文详情 / 压缩 */
+    data class Context(val convId: Long) : Detail()
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
