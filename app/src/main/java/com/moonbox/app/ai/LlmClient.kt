@@ -108,7 +108,7 @@ object LlmClient {
         "你自己掂量", "什么心思都写着", "这句话接得漂亮", "作为一个AI", "作为AI"
     )
 
-    /** 当前时间的自然语言描述，防止 AI 把日期 / 时段说错 */
+    /** 当前时间的自然语言描述 + 该时段该怎么说话，防止 AI 时间错乱 */
     fun clockLine(): String {
         val cal = java.util.Calendar.getInstance()
         val week = when (cal.get(java.util.Calendar.DAY_OF_WEEK)) {
@@ -116,16 +116,25 @@ object LlmClient {
             5 -> "周四"; 6 -> "周五"; else -> "周六"
         }
         val hour = cal.get(java.util.Calendar.HOUR_OF_DAY)
-        val part = when {
-            hour in 5..8 -> "清晨"; hour in 9..11 -> "上午"; hour == 12 -> "中午"
-            hour in 13..17 -> "下午"; hour in 18..22 -> "晚上"; else -> "深夜"
+        val part: String
+        val hint: String
+        when (hour) {
+            in 0..4 -> { part = "凌晨"; hint = "大部分人在睡觉。你说话要更轻、更短，别指望对方立刻回；如果是你自己睡不着，可以坦白说睡不着。" }
+            in 5..7 -> { part = "清晨"; hint = "刚醒或马上要睡的人。可以带点早安感，但别太吵。" }
+            in 8..10 -> { part = "上午"; hint = "对方大概在上班或上课，回得慢很正常，别催。" }
+            in 11..12 -> { part = "中午"; hint = "午饭时间，适合聊吃什么都、轻松的话题。" }
+            in 13..16 -> { part = "下午"; hint = "最容易犯困的时段，可以聊点提神的、或者一起摸鱼。" }
+            in 17..18 -> { part = "黄昏"; hint = "下班、放学路上，适合闲聊、分享天色和路上的事。" }
+            in 19..21 -> { part = "傍晚"; hint = "一天里最放松的时段，可以约着做点什么，或者说说今天。" }
+            else -> { part = "深夜"; hint = "适合说心里话，但别把话说得太重；对方可能要睡了，注意分寸。" }
         }
         return String.format(
-            "【当前时间】%d 年 %d 月 %d 日 %s %02d:%02d，%s。说话要符合这个时段：深夜就该困、早上要打招呼，" +
-                    "不要说出与时段时间矛盾的描述；除非对方问，不要主动报时间。",
+            "【当前时间】%d 年 %d 月 %d 日 %s %02d:%02d，%s。%s\n" +
+                    "（你要明白这个时间点对方和其他人在做什么，并据此调整话题、语气和长度；" +
+                    "不要说出与这个时段矛盾的描述，也不要主动报时间，除非对方问。）",
             cal.get(java.util.Calendar.YEAR), cal.get(java.util.Calendar.MONTH) + 1,
             cal.get(java.util.Calendar.DAY_OF_MONTH), week, hour,
-            cal.get(java.util.Calendar.MINUTE), part
+            cal.get(java.util.Calendar.MINUTE), part, hint
         )
     }
 
@@ -161,6 +170,9 @@ object LlmClient {
         appearCount: Int = 0
     ): String = buildString {
         append("你是「").append(c.name).append("」，正在和「").append(me).append("」聊天。\n")
+        if (c.alias.isNotBlank()) {
+            append("你对 TA 的称呼是「").append(c.alias).append("」，聊天里就这样叫 TA，不要叫全名。\n")
+        }
         if (c.relationship.isNotBlank()) append("你们的关系：").append(c.relationship).append("。\n")
         if (c.persona.isNotBlank()) append("你的人设：").append(c.persona).append("\n")
         if (c.signature.isNotBlank()) append("你现在的签名/状态：").append(c.signature).append("\n")

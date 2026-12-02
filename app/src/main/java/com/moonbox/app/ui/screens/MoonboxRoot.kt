@@ -121,8 +121,9 @@ fun MoonboxRoot(repo: Repository, dark: Boolean, onToggleTheme: () -> Unit) {
         gesturesEnabled = current == null,
         drawerContent = {
             DrawerContent(repo, dark,
-                onOpenAccount = { scope.launch { drawerState.close() }; push(Detail.Account) },
-                onOpen = { d -> scope.launch { drawerState.close() }; push(d) },
+                // 打开功能页时**不关闭**侧边栏，返回后它还在
+                onOpenAccount = { push(Detail.Account) },
+                onOpen = { d -> push(d) },
                 onToggleTheme = onToggleTheme)
         }
     ) {

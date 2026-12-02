@@ -79,6 +79,11 @@ object ChatEngine {
         }
 
         val lastUser = history.lastOrNull { it.fromMe }?.text.orEmpty()
+        // 同一条用户消息只回一次：避免 AI 反复去回很久之前那条
+        val lastUserId = history.lastOrNull { it.fromMe }?.id ?: 0L
+        if (lastUserId > 0 && repo.lastRepliedMsgId(convId) == lastUserId) {
+            return@withContext Result.success("")
+        }
         val raw: Result<String> = if (appear.isNotEmpty() && wantsToSee(lastUser)) {
             // 带外观图的多模态请求；模型不支持视觉时自动回退纯文本
             val withImg = LlmClient.chatWithImages(
@@ -96,8 +101,7 @@ object ChatEngine {
 
         raw.onSuccess { text ->
             val turn = LlmClient.splitActions(text)
-            // 重复回复保护：同样的内容 4 秒内不再写一次
-            if (repo.isDuplicateReply(convId, ch.name, turn.text)) return@onSuccess
+            repo.setLastRepliedMsgId(convId, lastUserId)
             repo.setUsage(convId, LlmClient.lastPromptTokens, LlmClient.lastCachedTokens)
             // 模仿真人：把一大段拆成最多 5 条短消息，时间戳依次错开
             val segs = LlmClient.splitReply(turn.text, 5).ifEmpty { listOf(turn.text) }

@@ -245,7 +245,7 @@ fun DiscoverScreen(repo: Repository, tick: Int, onMenu: () -> Unit, onPublish: (
         MbHomeTopBar(repo, "动态", onAvatarClick = onAvatar, onMenuClick = onMenu,
             actionIcon = MbIcons.Camera, onAction = onPublish)
         SearchBarRow(onSearch)
-        LazyColumn(Modifier.fillMaxSize()) {
+        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 84.dp)) {
             items(moments, key = { it.id }) { m ->
                 MomentCard(repo, m, onLikeChanged)
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant, thickness = 0.6.dp)
@@ -260,6 +260,7 @@ private fun MomentCard(repo: Repository, m: com.moonbox.app.data.Moment, onLikeC
     var likes by remember(m.id, m.likes) { mutableStateOf(m.likes) }
     var showComment by remember(m.id) { mutableStateOf(false) }
     var commentText by remember(m.id) { mutableStateOf("") }
+    var viewerPath by remember { mutableStateOf<String?>(null) }
 
     Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface).padding(14.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -279,7 +280,8 @@ private fun MomentCard(repo: Repository, m: com.moonbox.app.data.Moment, onLikeC
                 m.images.take(3).forEach { path ->
                     val bmp = remember(path) { com.moonbox.app.util.ImageUtil.load(path) }
                     Box(Modifier.size(92.dp).clip(RoundedCornerShape(8.dp))
-                        .background(MaterialTheme.colorScheme.surfaceVariant)) {
+                        .background(MaterialTheme.colorScheme.surfaceVariant)
+                        .clickable { viewerPath = path }) {
                         if (bmp != null) androidx.compose.foundation.Image(bmp.asImageBitmap(), null,
                             Modifier.fillMaxSize(), contentScale = androidx.compose.ui.layout.ContentScale.Crop)
                     }
@@ -407,6 +409,9 @@ private fun MomentCard(repo: Repository, m: com.moonbox.app.data.Moment, onLikeC
             }
         }
     }
+
+    // 点开动态里的图片
+    ImageViewerDialog(viewerPath) { viewerPath = null }
 }
 
 @Composable

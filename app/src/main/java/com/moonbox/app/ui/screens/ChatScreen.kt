@@ -103,6 +103,9 @@ fun ChatScreen(
     var viewerPath by remember { mutableStateOf<String?>(null) }
     var docPath by remember { mutableStateOf<String?>(null) }
     var pendingBmp by remember { mutableStateOf<android.graphics.Bitmap?>(null) }
+    var pendingImg by remember { mutableStateOf<String?>(null) }
+    var pendingFile by remember { mutableStateOf<Triple<String, String, String>?>(null) }
+    var pendingDice by remember { mutableStateOf<Int?>(null) }
     var waitingReply by remember { mutableStateOf(false) }
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
@@ -152,10 +155,7 @@ fun ChatScreen(
         uri?.let { u ->
             val p = ImageUtil.copyAnyFile(ctx, u, "file_${convId}")
             if (p != null) {
-                repo.addMessage(convId, true, repo.nickname(), "月", "", "",
-                    filePath = p, fileName = p.substringAfterLast('/'),
-                    fileSize = ImageUtil.humanSize(p))
-                reload(); onChanged(); scrollBottom()
+                pendingFile = Triple(p, p.substringAfterLast('/'), ImageUtil.humanSize(p))
             } else errMsg = "文件读取失败"
         }
     }
@@ -235,19 +235,33 @@ fun ChatScreen(
 
     fun doSend(textOverride: String? = null) {
         val text = (textOverride ?: input).trim()
-        if (text.isBlank() || sending) return
+        val img = pendingImg
+        val file = pendingFile
+        val dice = pendingDice
+        val hasAttach = img != null || file != null || dice != null
+        if ((text.isBlank() && !hasAttach) || sending) return
         val cid = conv?.characterId ?: 0L
         if (!isGroup && cid > 0 && !repo.canDmAi(cid)) { showReFriend = true; return }
         val q = quote
-        repo.addMessage(convId, true, repo.nickname(), "月", "", text,
-            quoteText = q?.text ?: "", quoteName = q?.senderName ?: "")
+        val me = repo.nickname()
+        when {
+            img != null -> repo.addMessage(convId, true, me, "月", "", text, imagePath = img)
+            file != null -> repo.addMessage(convId, true, me, "月", "", text,
+                filePath = file.first, fileName = file.second, fileSize = file.third)
+            dice != null -> repo.addMessage(convId, true, me, "月", "",
+                if (text.isBlank()) "🎲 $dice" else "$text 🎲 $dice")
+            else -> repo.addMessage(convId, true, me, "月", "", text,
+                quoteText = q?.text ?: "", quoteName = q?.senderName ?: "")
+        }
+        pendingImg = null; pendingFile = null; pendingDice = null
         if (!isGroup && cid > 0) {
             repo.markUserSpoke(cid)
-            // 你一回话，立刻恢复"热情"档位并重排下一次主动消息
             com.moonbox.app.ai.ProactiveEngine.onUserSpoke(repo, cid)
         }
         reload(); input = ""; quote = null
         scrollBottom()
+        // 只发附件、没写文字 → 不触发 AI 回复
+        if (text.isBlank() && hasAttach) { onChanged(); return }
         if (!isGroup && repo.replyDelayed()) {
             // 稍后回复：等 6 秒，你还能补几句，一起进上下文
             waitingReply = true
@@ -422,6 +436,34 @@ fun ChatScreen(
                 }
             }
 
+            // 待发送的附件（挂在输入框上方，可再写一句话一起发）
+            if (pendingImg != null || pendingFile != null || pendingDice != null) {
+                Surface(color = MaterialTheme.colorScheme.surfaceVariant) {
+                    Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically) {
+                        val label = when {
+                            pendingImg != null -> "待发送图片"
+                            pendingFile != null -> pendingFile!!.second
+                            else -> "待发送骰子 ${pendingDice}"
+                        }
+                        Icon(
+                            if (pendingImg != null) MbIcons.Photo
+                            else if (pendingFile != null) MbIcons.Doc else MbIcons.Dice,
+                            null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.primary
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(label, fontSize = 12.5.sp, maxLines = 1,
+                            modifier = Modifier.weight(1f), color = MaterialTheme.colorScheme.onSurface)
+                        Text("只发附件不会触发回复", fontSize = 10.5.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        IconButton(onClick = { pendingImg = null; pendingFile = null; pendingDice = null },
+                            modifier = Modifier.size(28.dp)) {
+                            Icon(MbIcons.Close, "移除附件", Modifier.size(15.dp))
+                        }
+                    }
+                }
+            }
+
             // 输入栏 + 更多按钮
             Surface(color = MaterialTheme.colorScheme.surface, shadowElevation = 8.dp) {
                 Column {
@@ -433,7 +475,7 @@ fun ChatScreen(
                             onContext = { moreOpen = false; onOpenContext() },
                             onImage = { moreOpen = false; pickImage.launch("image/*") },
                             onFile = { moreOpen = false; pickFile.launch("*/*") },
-                            onDice = { moreOpen = false; doSend("🎲 ${(1..6).random()}") },
+                            onDice = { moreOpen = false; pendingDice = (1..6).random() },
                             onVoice = { moreOpen = false })
                     }
                     Row(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 10.dp, vertical = 8.dp),
@@ -505,11 +547,8 @@ fun ChatScreen(
         ImageEditDialog(bmp, aspect = 4f / 3f,
             onDismiss = { pendingBmp = null },
             onDone = { cropped ->
-                val p = ImageUtil.saveEditedDedup(ctx, cropped, "chat_${convId}")
-                if (p != null) {
-                    repo.addMessage(convId, true, repo.nickname(), "月", "", "", imagePath = p)
-                    reload(); onChanged(); scrollBottom()
-                }
+                val saved = ImageUtil.saveEditedDedup(ctx, cropped, "chat_${convId}")
+                pendingImg = saved
                 pendingBmp = null
             })
     }

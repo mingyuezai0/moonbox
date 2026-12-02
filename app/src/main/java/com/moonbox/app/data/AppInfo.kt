@@ -10,7 +10,7 @@ import android.content.Context
 object AppInfo {
 
     /** 与 app/build.gradle.kts 的 versionName 保持一致，仅作兜底 */
-    const val FALLBACK = "0.2.5"
+    const val FALLBACK = "0.2.6"
 
     const val APP_NAME = "月匣"
     const val APP_SUB = "Moonbox"

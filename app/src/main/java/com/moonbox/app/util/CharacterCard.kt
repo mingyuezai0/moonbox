@@ -294,7 +294,49 @@ object CharacterCard {
             val json = decodeBase64Text(v) ?: continue
             parseJsonCard(json)?.let { return it }
         }
+        // 最后一道兜底：直接在字节里找 chara / ccv3，取后面连续的 base64 字符
+        return scanForCard(bytes)
+    }
+
+    /** 在整份 PNG 字节里搜 chara / ccv3，把后面连续的 base64 串解出来 */
+    private fun scanForCard(png: ByteArray): Card? {
+        for (kw in listOf(KEY_CHARA, KEY_CCV3)) {
+            val needle = kw.toByteArray(Charsets.ISO_8859_1)
+            var from = 0
+            while (from < png.size) {
+                val idx = indexOfBytes(png, needle, from)
+                if (idx < 0) break
+                from = idx + needle.size
+                var p = from
+                // 跳过 keyword 与 data 之间的 0x00 / 0x01
+                while (p < png.size && (png[p] == 0.toByte() || png[p] == 1.toByte())) p++
+                val sb = StringBuilder()
+                while (p < png.size) {
+                    val ch = (png[p].toInt() and 0xFF).toChar()
+                    if (ch.isLetterOrDigit() || ch == '+' || ch == '/' || ch == '=') {
+                        sb.append(ch); p++
+                    } else break
+                }
+                if (sb.length > 40) {
+                    decodeBase64Text(sb.toString())?.let { js ->
+                        parseJsonCard(js)?.let { return it }
+                    }
+                }
+            }
+        }
         return null
+    }
+
+    private fun indexOfBytes(hay: ByteArray, needle: ByteArray, start: Int): Int {
+        if (needle.isEmpty() || hay.size < needle.size) return -1
+        var i = start
+        while (i <= hay.size - needle.size) {
+            var j = 0
+            while (j < needle.size && hay[i + j] == needle[j]) j++
+            if (j == needle.size) return i
+            i++
+        }
+        return -1
     }
 
     /** base64（或本来就是明文的 JSON）→ JSON 字符串；解不出返回 null */

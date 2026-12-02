@@ -339,36 +339,35 @@ fun SettingsScreen(repo: Repository, onBack: () -> Unit, onPush: (Detail) -> Uni
             item { SettingRow("模型", repo.modelConfig().model.ifBlank { "未配置" }, null) { onPush(Detail.ModelSettings) } }
             item { SettingRow("生图模型", repo.imageConfig().model.ifBlank { "未配置" }, null) { onPush(Detail.ImageModel) } }
             item { SwitchRow("界面动画", anim) { anim = it; repo.setAnimations(it); onChanged() } }
-            item { SwitchRow("流式输出", streamOn) { streamOn = it; repo.setStreaming(it); onChanged() } }
             item {
-                Text("　流式输出：AI 边想边说，逐字出现；关闭后整段一次性出现。",
-                    fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp))
+                SwitchRow("流式输出", streamOn,
+                    info = "AI 边想边说、逐字出现；关闭后整段一次性出现。") {
+                    streamOn = it; repo.setStreaming(it); onChanged()
+                }
             }
             item { SettingRow("自主性", if (repo.autonomyEnabled()) "AI 会自己行动" else "已关闭", null) { onPush(Detail.Autonomy) } }
-            item { SwitchRow("稍后回复", delayed) { delayed = it; repo.setReplyDelayed(it); onChanged() } }
             item {
-                Text("　关闭 = 立刻回复（你来不及补第二句）；开启 = 等 6 秒再回，期间你补的话会一起进上下文。",
-                    fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp))
+                SwitchRow("稍后回复", delayed,
+                    info = "关闭 = 立刻回复（你来不及补第二句）；开启 = 等 6 秒再回，期间你补的话会一起进上下文。") {
+                    delayed = it; repo.setReplyDelayed(it); onChanged()
+                }
             }
-            item { SwitchRow("后台运行", bgRun) { applyBgRun(it) } }
             item {
-                Text("　开启后通知栏会出现一条前台服务通知（显示最新消息与未读数），长按可「完全关闭软件」。关闭则划掉即完全退出。",
-                    fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp))
+                SwitchRow("后台运行", bgRun,
+                    info = "开启后通知栏会出现一条前台服务通知（显示最新消息与未读数），长按可「完全关闭软件」。关闭则划掉即完全退出。") {
+                    applyBgRun(it)
+                }
             }
-            item { SwitchRow("好感度显示", affOn) { affOn = it; repo.setAffinityEnabled(it); onChanged() } }
             item {
-                Text("　开启后聊天页顶部会显示「爱心 + 好感度（0~100）」",
-                    fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp))
+                SwitchRow("好感度显示", affOn, info = "开启后聊天页顶部会显示「爱心 + 好感度（0~100）」。") {
+                    affOn = it; repo.setAffinityEnabled(it); onChanged()
+                }
             }
-            item { SwitchRow("自主行为调用模型", autoModel) { autoModel = it; repo.setAutoUseModel(it); onChanged() } }
             item {
-                Text("　AI 发动态、评论、私聊时用模型生成句子（更鲜活，但会消耗额度）；关闭则用内置语料。",
-                    fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp))
+                SwitchRow("自主行为调用模型", autoModel,
+                    info = "AI 发动态、评论、私聊时用模型生成句子（更鲜活，但消耗额度）；关闭则用内置语料。") {
+                    autoModel = it; repo.setAutoUseModel(it); onChanged()
+                }
             }
             item { SwitchRow("消息通知", notifOn) { notifOn = it } }
             item { SettingRow("字体大小", fontScale, null) { showFont = true } }
@@ -552,12 +551,38 @@ fun DetailTopBar(title: String, onBack: () -> Unit, action: (@Composable () -> U
     }
 }
 
+/** 设置项后面的「i」：点开看解释 */
 @Composable
-fun SettingRow(title: String, value: String, iconTint: Color?, onClick: () -> Unit) {
+fun InfoDot(text: String?) {
+    if (text.isNullOrBlank()) return
+    var open by remember { mutableStateOf(false) }
+    Box(
+        Modifier.padding(start = 6.dp).size(17.dp).clip(CircleShape)
+            .background(MaterialTheme.colorScheme.outlineVariant)
+            .clickable { open = true },
+        contentAlignment = Alignment.Center
+    ) {
+        Text("i", fontSize = 11.sp, fontWeight = FontWeight.Bold,
+            color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+    if (open) {
+        MbDialog(onDismiss = { open = false }, title = "说明",
+            content = {
+                Text(text, fontSize = 13.5.sp, lineHeight = 21.sp,
+                    color = MaterialTheme.colorScheme.onSurface)
+            },
+            buttons = { MbTextButton("知道了", primary = true) { open = false } })
+    }
+}
+
+@Composable
+fun SettingRow(title: String, value: String, iconTint: Color?, info: String? = null, onClick: () -> Unit) {
     Row(Modifier.fillMaxWidth().clickable(onClick = onClick)
         .background(MaterialTheme.colorScheme.surface).padding(horizontal = 16.dp, vertical = 15.dp),
         verticalAlignment = Alignment.CenterVertically) {
-        Text(title, fontSize = 15.sp, modifier = Modifier.weight(1f))
+        Text(title, fontSize = 15.sp)
+        InfoDot(info)
+        Spacer(Modifier.weight(1f))
         if (value.isNotEmpty()) Text(value, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
             maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 190.dp))
         Spacer(Modifier.width(6.dp))
@@ -567,10 +592,12 @@ fun SettingRow(title: String, value: String, iconTint: Color?, onClick: () -> Un
 }
 
 @Composable
-fun SwitchRow(title: String, checked: Boolean, onToggle: (Boolean) -> Unit) {
+fun SwitchRow(title: String, checked: Boolean, info: String? = null, onToggle: (Boolean) -> Unit) {
     Row(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface)
         .padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(title, fontSize = 15.sp, modifier = Modifier.weight(1f))
+        Text(title, fontSize = 15.sp)
+        InfoDot(info)
+        Spacer(Modifier.weight(1f))
         Switch(checked = checked, onCheckedChange = onToggle)
     }
     HorizontalDivider(Modifier.padding(start = 16.dp), color = MaterialTheme.colorScheme.outlineVariant, thickness = 0.6.dp)

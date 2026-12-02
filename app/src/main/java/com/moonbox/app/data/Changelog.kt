@@ -4,6 +4,26 @@ package com.moonbox.app.data
 object Changelog {
     val entries: List<ChangelogEntry> = listOf(
         ChangelogEntry(
+            version = "v0.2.6",
+            date = "2026-12-02",
+            added = listOf(
+                "聊天「+」的图片/文件/骰子改为「待发送附件」，挂在输入框上方，可以配一句话一起发；只发附件不会触发回复",
+                "好友编辑新增「对你的称呼」：让 TA 用专属称呼叫你",
+                "设置项后面的「i」：点开看解释，原来的长注释收进小窗",
+                "内置时钟细化到凌晨/清晨/上午/中午/下午/黄昏/傍晚/深夜，并告诉 AI 这个时间对方在做什么"
+            ),
+            fixed = listOf(
+                "酒馆 PNG 仍然导入失败：新增 iTXt/zTXt 解压、base64 padding 兜底、全文扫描 chara/ccv3 三重保险",
+                "AI 反复回复很久以前那条消息：改为「同一条用户消息只回一次」",
+                "动态图片点不开（现在可点开并缩放）",
+                "动态评论展开后「收起」被底栏挡住（加了底部留白）",
+                "退出侧边栏功能后侧边栏被关掉（现在保持展开）",
+                "内置角色换代可能误删用户自建角色（改成按名字+人设特征匹配）"
+            ),
+            improved = listOf("设置行左边显示「i」，点开是小窗解释，排版更紧凑")
+        ),
+
+        ChangelogEntry(
             version = "v0.2.5",
             date = "2026-12-02",
             added = listOf(

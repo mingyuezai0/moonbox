@@ -14,7 +14,9 @@ data class Character(
     val relationship: String = "",
     val chatBgPath: String = "",
     val letter: Char = '#',
-    val isStarred: Boolean = false
+    val isStarred: Boolean = false,
+    /** 这个 AI 对你的专属称呼（空 = 用用户昵称） */
+    val alias: String = ""
 ) {
     val displayName: String get() = name
 }

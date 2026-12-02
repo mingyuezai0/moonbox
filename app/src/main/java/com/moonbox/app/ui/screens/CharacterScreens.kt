@@ -370,6 +370,7 @@ fun CharacterSettingsScreen(
                 Icon(MbIcons.ChevronRight, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             EditRow("名字", ch.name) { editField = "name" }
+            EditRow("对你的称呼", ch.alias.ifBlank { repo.nickname() }) { editField = "alias" }
             Spacer(Modifier.height(8.dp))
             EditRow("签名", ch.signature.ifBlank { "未设置（AI 会自己改）" }) { editField = "signature" }
             EditRow("人设", if (ch.persona.isBlank()) "未设置" else "点击查看与编辑") { onOpenPersona() }
@@ -495,17 +496,22 @@ fun CharacterSettingsScreen(
 
     editField?.let { f ->
         val init = when (f) {
-            "name" -> ch.name; "relationship" -> ch.relationship; "signature" -> ch.signature
+            "name" -> ch.name; "alias" -> ch.alias; "relationship" -> ch.relationship
+            "signature" -> ch.signature
             "persona" -> ch.persona; "memory" -> ch.memory; else -> ch.keywords
         }
         val label = when (f) {
-            "name" -> "名字"; "relationship" -> "关系"; "signature" -> "签名"
+            "name" -> "名字"; "alias" -> "TA 对你的称呼"; "relationship" -> "关系"
+            "signature" -> "签名"
             "persona" -> "人设"; "memory" -> "记忆"; else -> "关键词（逗号分隔）"
         }
-        MbInputDialog(label, init, multiline = f in listOf("persona", "memory"),
+        MbInputDialog(label, init, hint = if (f == "alias") "留空则用你的昵称" else "",
+            multiline = f in listOf("persona", "memory"),
             onDismiss = { editField = null }) { v ->
             val n = when (f) {
-                "name" -> ch.copy(name = v.ifBlank { ch.name }); "relationship" -> ch.copy(relationship = v)
+                "name" -> ch.copy(name = v.ifBlank { ch.name })
+                "alias" -> ch.copy(alias = v.trim())
+                "relationship" -> ch.copy(relationship = v)
                 "signature" -> ch.copy(signature = v); "persona" -> ch.copy(persona = v)
                 "memory" -> ch.copy(memory = v); else -> ch.copy(keywords = v)
             }

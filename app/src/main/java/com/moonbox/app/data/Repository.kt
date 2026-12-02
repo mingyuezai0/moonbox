@@ -154,12 +154,13 @@ class Repository private constructor(context: Context) {
         val out = ArrayList<Character>()
         db.readableDatabase.rawQuery(
             """SELECT id,name,initial,avatarPath,bgPath,signature,persona,memory,keywords,
-               relationship,chatBgPath,letter,starred FROM character ORDER BY letter ASC, name ASC""", null
+               relationship,chatBgPath,letter,starred,alias FROM character ORDER BY letter ASC, name ASC""", null
         ).use { c ->
             while (c.moveToNext()) out.add(Character(
                 c.getLong(0), c.getString(1), c.getString(2), c.getString(3), c.getString(4),
                 c.getString(5), c.getString(6), c.getString(7), c.getString(8), c.getString(9),
-                c.getString(10), c.getString(11).firstOrNull() ?: '#', c.getInt(12) == 1))
+                c.getString(10), c.getString(11).firstOrNull() ?: '#', c.getInt(12) == 1,
+                c.getString(13) ?: ""))
         }
         cacheChars = out; out
     }
@@ -167,10 +168,11 @@ class Repository private constructor(context: Context) {
     fun updateCharacter(c: Character) {
         db.writableDatabase.execSQL(
             """UPDATE character SET name=?,initial=?,avatarPath=?,bgPath=?,signature=?,persona=?,
-               memory=?,keywords=?,relationship=?,chatBgPath=? WHERE id=?""",
+               memory=?,keywords=?,relationship=?,chatBgPath=?,alias=? WHERE id=?""",
             arrayOf(c.name, c.name.take(1), c.avatarPath, c.bgPath, c.signature, c.persona,
-                c.memory, c.keywords, c.relationship, c.chatBgPath, c.id))
+                c.memory, c.keywords, c.relationship, c.chatBgPath, c.alias, c.id))
         cacheChars = null
+        DataBus.bump()
     }
     fun setStarred(id: Long, star: Boolean) {
         db.writableDatabase.execSQL("UPDATE character SET starred=? WHERE id=?", arrayOf(if (star) 1 else 0, id))
@@ -1218,6 +1220,10 @@ class Repository private constructor(context: Context) {
     }
 
     fun atMeSeenTs(convId: Long) = setting("at_seen_$convId", "0").toLongOrNull() ?: 0L
+
+    // ── 「同一条用户消息只回一次」的记账 ──
+    fun lastRepliedMsgId(convId: Long) = setting("rmsg_$convId", "0").toLongOrNull() ?: 0L
+    fun setLastRepliedMsgId(convId: Long, msgId: Long) { putSetting("rmsg_$convId", msgId.toString()) }
 
     // ── 搜索 ──
     fun search(q: String): List<SearchResult> {

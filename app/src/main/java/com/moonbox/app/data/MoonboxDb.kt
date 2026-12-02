@@ -18,7 +18,7 @@ class MoonboxDb(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, DB_
             persona TEXT NOT NULL DEFAULT '', memory TEXT NOT NULL DEFAULT '',
             keywords TEXT NOT NULL DEFAULT '', relationship TEXT NOT NULL DEFAULT '',
             chatBgPath TEXT NOT NULL DEFAULT '', letter TEXT NOT NULL DEFAULT '#',
-            starred INTEGER NOT NULL DEFAULT 0)""")
+            starred INTEGER NOT NULL DEFAULT 0, alias TEXT NOT NULL DEFAULT '')""")
         db.execSQL("""CREATE TABLE conversation (
             id INTEGER PRIMARY KEY AUTOINCREMENT, peerName TEXT NOT NULL,
             initial TEXT NOT NULL, lastMessage TEXT NOT NULL, time TEXT NOT NULL,
@@ -113,6 +113,10 @@ class MoonboxDb(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, DB_
             ensureTables(db); ensureV10Tables(db)
             replaceBuiltinRoster(db)
         }
+        // v0.2.6：角色加「对你的称呼」列
+        if (oldVersion < 16) {
+            try { db.execSQL("ALTER TABLE character ADD COLUMN alias TEXT NOT NULL DEFAULT ''") } catch (_: Throwable) { }
+        }
     }
 
     /**
@@ -126,15 +130,17 @@ class MoonboxDb(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, DB_
         } catch (_: Throwable) { true }
         if (done) return
 
-        // 1) 清掉旧示例角色的痕迹
-        db.execSQL("DELETE FROM message WHERE convId IN (SELECT id FROM conversation WHERE characterId BETWEEN 1 AND 6)")
-        db.execSQL("DELETE FROM conversation WHERE characterId BETWEEN 1 AND 6")
-        db.execSQL("DELETE FROM groupmember WHERE characterId BETWEEN 1 AND 6")
-        db.execSQL("DELETE FROM memory WHERE isGroup=0 AND ownerId BETWEEN 1 AND 6")
-        db.execSQL("DELETE FROM keyword WHERE isGroup=0 AND ownerId BETWEEN 1 AND 6")
-        db.execSQL("DELETE FROM ai_aff WHERE aId BETWEEN 1 AND 6 OR bId BETWEEN 1 AND 6")
-        db.execSQL("DELETE FROM ai_friend WHERE aId BETWEEN 1 AND 6 OR bId BETWEEN 1 AND 6")
-        db.execSQL("DELETE FROM character WHERE id BETWEEN 1 AND 6")
+        // 1) 清掉旧示例角色的痕迹（**按名字**匹配，绝不误删用户自己创建的角色）
+        val oldNames = "'林夕','陈默','阿岚','小满','苏晚','周深'"
+        val oldIds = "SELECT id FROM character WHERE name IN ($oldNames) AND persona LIKE '%岁，%'"
+        db.execSQL("DELETE FROM message WHERE convId IN (SELECT id FROM conversation WHERE characterId IN ($oldIds))")
+        db.execSQL("DELETE FROM conversation WHERE characterId IN ($oldIds)")
+        db.execSQL("DELETE FROM groupmember WHERE characterId IN ($oldIds)")
+        db.execSQL("DELETE FROM memory WHERE isGroup=0 AND ownerId IN ($oldIds)")
+        db.execSQL("DELETE FROM keyword WHERE isGroup=0 AND ownerId IN ($oldIds)")
+        db.execSQL("DELETE FROM ai_aff WHERE aId IN ($oldIds) OR bId IN ($oldIds)")
+        db.execSQL("DELETE FROM ai_friend WHERE aId IN ($oldIds) OR bId IN ($oldIds)")
+        db.execSQL("DELETE FROM character WHERE name IN ($oldNames) AND persona LIKE '%岁，%'")
         // 成员被删空的群一起清掉
         db.execSQL("DELETE FROM groupextra WHERE convId NOT IN (SELECT DISTINCT convId FROM groupmember)")
         db.execSQL("DELETE FROM message WHERE convId NOT IN (SELECT id FROM conversation)")
@@ -486,6 +492,6 @@ class MoonboxDb(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, DB_
 
     companion object {
         private const val DB_NAME = "moonbox.db"
-        private const val DB_VERSION = 15
+        private const val DB_VERSION = 16
     }
 }
