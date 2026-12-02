@@ -1,11 +1,11 @@
-# Publish local HEAD tree to GitHub via REST (git smart-HTTP blocked here).
+﻿# Publish local HEAD tree to GitHub via REST (git smart-HTTP blocked here).
 # ASCII only.
 $ErrorActionPreference = "Stop"
 $git = "D:\git\Git\cmd\git.exe"
 $gh = "C:\Program Files\GitHub CLI\gh.exe"
 $repo = "mingyuezai0/moonbox"
-$localBase = "d8c69a9"                                  # local commit equal in content to remote main
-$remoteCommit = "ef713b92ac6ee3389f958ddcba03840b4c47237c"  # server-side commit (remote main)
+$localBase = "b19ab69"                                  # local commit equal in content to remote main
+$remoteCommit = "a9cdd671364e0787cf5b4b6e91edb55c7b32d2af"  # server-side commit (remote main)
 $msg = "v0.2.6: staged attachments, tavern PNG triple fallback, reply-once per message, moment image viewer, info dots, drawer stays open, alias, detailed clock"
 
 function GhJson([string[]]$a) {

@@ -91,6 +91,15 @@ fun MoonboxRoot(repo: Repository, dark: Boolean, onToggleTheme: () -> Unit) {
     var stack by remember { mutableStateOf<List<Detail>>(emptyList()) }
     var animOn by remember { mutableStateOf(repo.animationsEnabled()) }
     var tick by remember { mutableStateOf(0) }
+    // 从侧边栏进入功能页时先收起抽屉（否则会盖住内容），返回时再自动展开
+    var reopenDrawer by remember { mutableStateOf(false) }
+
+    LaunchedEffect(stack.size, drawerState.isOpen) {
+        if (stack.isEmpty() && reopenDrawer && !drawerState.isOpen) {
+            reopenDrawer = false
+            drawerState.open()
+        }
+    }
 
     fun push(d: Detail) { stack = stack + d }
     fun pop() { if (stack.isNotEmpty()) stack = stack.dropLast(1) }
@@ -121,9 +130,17 @@ fun MoonboxRoot(repo: Repository, dark: Boolean, onToggleTheme: () -> Unit) {
         gesturesEnabled = current == null,
         drawerContent = {
             DrawerContent(repo, dark,
-                // 打开功能页时**不关闭**侧边栏，返回后它还在
-                onOpenAccount = { push(Detail.Account) },
-                onOpen = { d -> push(d) },
+                // 进功能页时先关抽屉（不遮挡内容），返回后自动重新展开
+                onOpenAccount = {
+                    scope.launch { drawerState.close() }
+                    reopenDrawer = true
+                    push(Detail.Account)
+                },
+                onOpen = { d ->
+                    scope.launch { drawerState.close() }
+                    reopenDrawer = true
+                    push(d)
+                },
                 onToggleTheme = onToggleTheme)
         }
     ) {
