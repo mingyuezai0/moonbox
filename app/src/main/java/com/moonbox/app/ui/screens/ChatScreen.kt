@@ -27,6 +27,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -79,7 +80,8 @@ fun formatTime(ts: Long): String {
     return String.format("%d月%d日 %s", t.get(Calendar.MONTH) + 1, t.get(Calendar.DAY_OF_MONTH), hm)
 }
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class,
+    androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 fun ChatScreen(
     repo: Repository, convId: Long,
@@ -114,7 +116,17 @@ fun ChatScreen(
     LaunchedEffect(convId) {
         repo.clearUnread(convId); onChanged()
         repo.setActiveConv(convId)
+        repo.clearAtMe(convId)          // 看过了，「有人@你」消失
         if (messages.isNotEmpty()) listState.scrollToItem(messages.size - 1)
+    }
+    // 键盘弹出时把最新一条顶上来
+    val imeBottom = androidx.compose.foundation.layout.WindowInsets.ime
+        .getBottom(androidx.compose.ui.platform.LocalDensity.current)
+    LaunchedEffect(imeBottom) {
+        if (imeBottom > 0) {
+            kotlinx.coroutines.delay(120)
+            if (messages.isNotEmpty()) listState.animateScrollToItem(messages.size - 1)
+        }
     }
     // 离开会话：清掉"正在看"，之后的新消息才会记未读
     androidx.compose.runtime.DisposableEffect(convId) {
@@ -264,7 +276,7 @@ fun ChatScreen(
             Box(Modifier.fillMaxSize().background(Color(0x99FFFFFF)))
         } else Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background))
 
-        Column(Modifier.fillMaxSize()) {
+        Column(Modifier.fillMaxSize().imePadding()) {
             Surface(color = MaterialTheme.colorScheme.surface, shadowElevation = 2.dp) {
                 Column {
                     Row(Modifier.fillMaxWidth().statusBarsPadding().height(52.dp).padding(horizontal = 8.dp),
@@ -493,7 +505,7 @@ fun ChatScreen(
         ImageEditDialog(bmp, aspect = 4f / 3f,
             onDismiss = { pendingBmp = null },
             onDone = { cropped ->
-                val p = ImageUtil.saveEdited(ctx, cropped, "chat_${convId}")
+                val p = ImageUtil.saveEditedDedup(ctx, cropped, "chat_${convId}")
                 if (p != null) {
                     repo.addMessage(convId, true, repo.nickname(), "月", "", "", imagePath = p)
                     reload(); onChanged(); scrollBottom()
@@ -606,6 +618,10 @@ private fun ActionChip(icon: androidx.compose.ui.graphics.vector.ImageVector, la
     }
 }
 
+@Composable
+private fun Modifier.graphicsLayerCompat(dx: Float): Modifier =
+    this.graphicsLayer { translationX = dx }
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun MessageRow(m: ChatMessage, isGroup: Boolean, shape: com.moonbox.app.data.AvatarShape,
@@ -622,6 +638,12 @@ private fun MessageRow(m: ChatMessage, isGroup: Boolean, shape: com.moonbox.app.
         }
         return
     }
+    var dragX by remember(m.id) { mutableStateOf(0f) }
+    val swipeSettle by androidx.compose.animation.core.animateFloatAsState(
+        targetValue = dragX,
+        animationSpec = androidx.compose.animation.core.tween(170),
+        label = "swipeQuote"
+    )
     Row(Modifier.fillMaxWidth(), horizontalArrangement = if (m.fromMe) Arrangement.End else Arrangement.Start) {
         if (!m.fromMe) {
             if (showHeader) {
@@ -651,12 +673,17 @@ private fun MessageRow(m: ChatMessage, isGroup: Boolean, shape: com.moonbox.app.
                         var acc = 0f
                         detectHorizontalDragGestures(
                             onDragStart = { acc = 0f },
-                            onDragEnd = { if (acc < -70f) onSwipeQuote() },
-                            onDragCancel = { acc = 0f }
+                            onDragEnd = {
+                                if (acc < -70f) onSwipeQuote()
+                                dragX = 0f      // 松手回弹（有动画）
+                            },
+                            onDragCancel = { dragX = 0f }
                         ) { _, drag ->
                             acc += drag
+                            dragX = acc.coerceIn(-80f, 0f)
                         }
                     }
+                    .graphicsLayerCompat(swipeSettle)
                     .combinedClickable(onClick = {}, onLongClick = onLongPress)
                     .padding(horizontal = 12.dp, vertical = 9.dp)
             ) {

@@ -39,7 +39,12 @@ fun CharacterDetailScreen(
     onOpenMoments: () -> Unit = {},
     onOpenMore: () -> Unit = {}
 ) {
-    val ch = remember(characterId, tick) { repo.character(characterId) } ?: return
+    val chNow = remember(characterId, tick) { repo.character(characterId) }
+    LaunchedEffect(chNow) { if (chNow == null) onBack() }
+    val ch = chNow ?: run {
+        Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background))
+        return
+    }
     val shape = remember(tick) { repo.friendAvatarShape() }
     val bg = remember(ch.bgPath) { ImageUtil.load(ch.bgPath) }
     var showInfo by remember { mutableStateOf(false) }
@@ -203,7 +208,12 @@ fun CharacterDetailScreen(
 /** 好友主页「三个点」的独立页面：背景 / 导出角色卡 / 特别关注 */
 @Composable
 fun CharacterMorePage(repo: Repository, characterId: Long, onBack: () -> Unit, onChanged: () -> Unit) {
-    val ch = remember(characterId) { repo.character(characterId) } ?: return
+    val chNow = remember(characterId) { repo.character(characterId) }
+    LaunchedEffect(chNow) { if (chNow == null) onBack() }
+    val ch = chNow ?: run {
+        Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background))
+        return
+    }
     val ctx = LocalContext.current
     var editingBmp by remember { mutableStateOf<Bitmap?>(null) }
     var editingTarget by remember { mutableStateOf("bg") }
@@ -222,15 +232,20 @@ fun CharacterMorePage(repo: Repository, characterId: Long, onBack: () -> Unit, o
 
     Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
         DetailTopBar("更多", onBack)
-        Spacer(Modifier.height(8.dp))
-        CharMenuRow("主页背景", if (ch.bgPath.isBlank()) "未设置" else "已设置") { pickBg.launch("image/*") }
-        CharMenuRow("聊天背景", if (ch.chatBgPath.isBlank()) "未设置" else "已设置") { pickChatBg.launch("image/*") }
-        CharMenuRow("特别关注", if (starred) "已关注（名字后显示星标）" else "未关注") {
-            starred = !starred
-            repo.setStarred(characterId, starred)
-            onChanged()
+        Spacer(Modifier.height(6.dp))
+        Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface)) {
+            CharMenuRow("主页背景", if (ch.bgPath.isBlank()) "未设置" else "已设置") { pickBg.launch("image/*") }
+            HorizontalDivider(Modifier.padding(start = 16.dp), color = MaterialTheme.colorScheme.outlineVariant, thickness = 0.6.dp)
+            CharMenuRow("聊天背景", if (ch.chatBgPath.isBlank()) "未设置" else "已设置") { pickChatBg.launch("image/*") }
+            HorizontalDivider(Modifier.padding(start = 16.dp), color = MaterialTheme.colorScheme.outlineVariant, thickness = 0.6.dp)
+            CharMenuRow("特别关注", if (starred) "已关注 · 名字后显示星标" else "未关注") {
+                starred = !starred
+                repo.setStarred(characterId, starred)
+                onChanged()
+            }
+            HorizontalDivider(Modifier.padding(start = 16.dp), color = MaterialTheme.colorScheme.outlineVariant, thickness = 0.6.dp)
+            CharMenuRow("导出角色卡", "md / txt / json / 酒馆 PNG") { showExport = true }
         }
-        CharMenuRow("导出角色卡", "md / txt / json / 酒馆 PNG") { showExport = true }
     }
 
     if (showExport) {
@@ -271,13 +286,14 @@ fun CharacterMorePage(repo: Repository, characterId: Long, onBack: () -> Unit, o
 
 @Composable
 private fun CharMenuRow(title: String, sub: String, onClick: () -> Unit) {
-    Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(vertical = 12.dp),
+    Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 9.dp),
         verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
-            Text(title, fontSize = 15.sp)
-            Text(sub, fontSize = 11.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(title, fontSize = 14.5.sp)
+            if (sub.isNotBlank())
+                Text(sub, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
         }
-        Icon(MbIcons.ChevronRight, null, Modifier.size(16.dp),
+        Icon(MbIcons.ChevronRight, null, Modifier.size(15.dp),
             tint = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
@@ -314,7 +330,12 @@ fun CharacterSettingsScreen(
     onOpenCharacterModel: () -> Unit = {},
     onOpenAutonomy: () -> Unit = {}
 ) {
-    val ch = remember(characterId, tick) { repo.character(characterId) } ?: return
+    val chNow = remember(characterId, tick) { repo.character(characterId) }
+    LaunchedEffect(chNow) { if (chNow == null) onBack() }
+    val ch = chNow ?: run {
+        Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background))
+        return
+    }
     val shape = remember(tick) { repo.friendAvatarShape() }
     val memCount = remember(characterId, tick) { repo.memories(characterId, false).size }
     val kwCount = remember(characterId, tick) { repo.keywords(characterId, false).size }

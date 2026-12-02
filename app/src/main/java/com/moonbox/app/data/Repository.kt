@@ -178,10 +178,15 @@ class Repository private constructor(context: Context) {
     }
     fun deleteCharacter(id: Long) { db.writableDatabase.execSQL("DELETE FROM character WHERE id=?", arrayOf(id)); invalidateAll() }
     fun createCharacter(name: String): Long {
-        db.writableDatabase.execSQL("INSERT INTO character(name,initial,letter) VALUES(?,?,?)",
-            arrayOf(name, name.take(1), name.take(1)))
+        val cv = android.content.ContentValues().apply {
+            put("name", name)
+            put("initial", name.take(1))
+            put("letter", name.take(1))
+        }
+        val id = db.writableDatabase.insert("character", null, cv)
         cacheChars = null
-        return android.database.DatabaseUtils.queryNumEntries(db.readableDatabase, "character")
+        DataBus.bump()
+        return id
     }
 
     // ── 会话 ──
@@ -1176,9 +1181,10 @@ class Repository private constructor(context: Context) {
     fun hasAtMe(convId: Long): Boolean {
         val me = nickname()
         if (me.isBlank()) return false
+        val seen = atMeSeenTs(convId)
         db.readableDatabase.rawQuery(
-            "SELECT text FROM message WHERE convId=? AND fromMe=0 ORDER BY ts DESC LIMIT 6",
-            arrayOf(convId.toString())
+            "SELECT text FROM message WHERE convId=? AND fromMe=0 AND ts>? ORDER BY ts DESC LIMIT 10",
+            arrayOf(convId.toString(), seen.toString())
         ).use { c ->
             while (c.moveToNext()) {
                 if ((c.getString(0) ?: "").contains("@$me")) return true
@@ -1190,6 +1196,28 @@ class Repository private constructor(context: Context) {
     /** 消息里是否 @ 了某个角色名 */
     fun containsAt(text: String, name: String): Boolean =
         name.isNotBlank() && text.contains("@$name")
+
+    // ── 回复去重：同一会话同时只允许一个回复在跑；相同的连续回复丢弃 ──
+    private val replying = java.util.concurrent.ConcurrentHashMap<Long, Boolean>()
+
+    /** @return true 表示抢到了"这一轮由我来回" */
+    fun beginReply(convId: Long): Boolean = replying.putIfAbsent(convId, true) == null
+
+    fun endReply(convId: Long) { replying.remove(convId) }
+
+    /** 上一条是不是同一个人、同样的内容（2 秒内视为重复） */
+    fun isDuplicateReply(convId: Long, senderName: String, text: String): Boolean {
+        val last = messages(convId).lastOrNull { !it.isSystem } ?: return false
+        return last.senderName == senderName && last.text.trim() == text.trim() &&
+                System.currentTimeMillis() - last.ts < 4000
+    }
+
+    // ── 「有人@你」的已读状态 ──
+    fun clearAtMe(convId: Long) {
+        putSetting("at_seen_$convId", System.currentTimeMillis().toString())
+    }
+
+    fun atMeSeenTs(convId: Long) = setting("at_seen_$convId", "0").toLongOrNull() ?: 0L
 
     // ── 搜索 ──
     fun search(q: String): List<SearchResult> {
@@ -1238,6 +1266,11 @@ class Repository private constructor(context: Context) {
             if (!sp.getBoolean("__anim_forced_016", false)) {
                 sp.edit().putString("animations", "1")
                     .putBoolean("__anim_forced_016", true).apply()
+            }
+            // v0.2.5：再强制打开一次动画（有人可能中途关掉过）
+            if (!sp.getBoolean("__anim_forced_025", false)) {
+                sp.edit().putString("animations", "1")
+                    .putBoolean("__anim_forced_025", true).apply()
             }
             characters(); conversations(); moments()
         } catch (_: Throwable) { }

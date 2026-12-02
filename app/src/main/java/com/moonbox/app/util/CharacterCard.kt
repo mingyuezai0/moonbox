@@ -299,19 +299,29 @@ object CharacterCard {
 
     /** base64（或本来就是明文的 JSON）→ JSON 字符串；解不出返回 null */
     private fun decodeBase64Text(raw: String): String? {
-        val s = raw.trim().replace("\n", "").replace("\r", "")
+        val s = raw.trim().replace("\n", "").replace("\r", "").replace(" ", "")
         if (s.isEmpty()) return null
         if (s.startsWith("{")) return s
+        // 补上 base64 的 padding（有的工具会省掉 =）
+        val padded = when (s.length % 4) {
+            2 -> "$s=="
+            3 -> "$s="
+            else -> s
+        }
         val flags = intArrayOf(
-            Base64.DEFAULT or Base64.NO_WRAP,
-            Base64.URL_SAFE or Base64.NO_WRAP
+            Base64.NO_WRAP,
+            Base64.DEFAULT,
+            Base64.NO_WRAP or Base64.URL_SAFE,
+            Base64.URL_SAFE
         )
-        for (f in flags) {
-            try {
-                val plain = String(Base64.decode(s, f), Charsets.UTF_8).trim()
-                if (plain.startsWith("{") || plain.startsWith("[")) return plain
-            } catch (e: Exception) {
-                // 换下一种 base64 变体
+        for (cand in listOf(padded, s)) {
+            for (f in flags) {
+                try {
+                    val plain = String(Base64.decode(cand, f), Charsets.UTF_8).trim()
+                    if (plain.startsWith("{") || plain.startsWith("[")) return plain
+                } catch (_: Exception) {
+                    // 换下一种变体
+                }
             }
         }
         return null
@@ -600,6 +610,36 @@ object CharacterCard {
                     val txt = String(png, zero + 1, dataEnd - zero - 1, Charsets.UTF_8)
                     out.add(kw to txt)
                 }
+            } else if (type == "iTXt" && len > 0) {
+                // keyword \0 compFlag(1) compMethod(1) langTag \0 translatedKeyword \0 text
+                var zero = -1
+                for (i in dataStart until dataEnd) {
+                    if (png[i].toInt() == 0) { zero = i; break }
+                }
+                if (zero > dataStart && zero + 3 < dataEnd) {
+                    val kw = String(png, dataStart, zero - dataStart, Charsets.ISO_8859_1)
+                    val compFlag = png[zero + 1].toInt()
+                    var p = zero + 3                     // 跳过 compFlag 与 compMethod
+                    while (p < dataEnd && png[p].toInt() != 0) p++   // langTag
+                    p++
+                    while (p < dataEnd && png[p].toInt() != 0) p++   // translatedKeyword
+                    p++
+                    if (p < dataEnd) {
+                        val payload = png.copyOfRange(p, dataEnd)
+                        val txt = if (compFlag == 1) inflate(payload) else String(payload, Charsets.UTF_8)
+                        if (!txt.isNullOrBlank()) out.add(kw to txt)
+                    }
+                }
+            } else if (type == "zTXt" && len > 0) {
+                var zero = -1
+                for (i in dataStart until dataEnd) {
+                    if (png[i].toInt() == 0) { zero = i; break }
+                }
+                if (zero > dataStart && zero + 2 < dataEnd) {
+                    val kw = String(png, dataStart, zero - dataStart, Charsets.ISO_8859_1)
+                    val txt = inflate(png.copyOfRange(zero + 2, dataEnd))   // 跳过 compMethod
+                    if (!txt.isNullOrBlank()) out.add(kw to txt)
+                }
             }
             if (type == "IEND") break
             pos = dataEnd + 4   // 跳过 CRC
@@ -607,8 +647,24 @@ object CharacterCard {
         return out
     }
 
-    private fun readIntBE(b: ByteArray, off: Int): Int =
-        ((b[off].toInt() and 0xFF) shl 24) or
+    /** zlib 解压（zTXt / 压缩的 iTXt） */
+    private fun inflate(data: ByteArray): String? = try {
+        val inf = java.util.zip.Inflater()
+        inf.setInput(data)
+        val out = java.io.ByteArrayOutputStream()
+        val buf = ByteArray(8192)
+        while (!inf.finished()) {
+            val n = inf.inflate(buf)
+            if (n <= 0) break
+            out.write(buf, 0, n)
+        }
+        inf.end()
+        String(out.toByteArray(), Charsets.UTF_8)
+    } catch (_: Throwable) {
+        null
+    }
+
+    private fun readIntBE(b: ByteArray, off: Int): Int =        ((b[off].toInt() and 0xFF) shl 24) or
                 ((b[off + 1].toInt() and 0xFF) shl 16) or
                 ((b[off + 2].toInt() and 0xFF) shl 8) or
                 (b[off + 3].toInt() and 0xFF)

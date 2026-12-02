@@ -108,6 +108,110 @@ class MoonboxDb(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, DB_
         if (oldVersion < 13) ensureV10Tables(db)
         // v0.2.3：动态互动的按角色去重（不重复点赞/评论）
         if (oldVersion < 14) ensureV10Tables(db)
+        // v0.2.5：把内置的 6 个示例角色换成 8 个模型拟人形象
+        if (oldVersion < 15) {
+            ensureTables(db); ensureV10Tables(db)
+            replaceBuiltinRoster(db)
+        }
+    }
+
+    /**
+     * 内置角色换代：删掉最初的 6 个示例角色（id 1~6）及其聊天/记忆/关系，
+     * 换成 8 个 AI 模型的拟人形象。用户自己创建的角色不受影响。
+     */
+    private fun replaceBuiltinRoster(db: SQLiteDatabase) {
+        val done = try {
+            db.rawQuery("SELECT value FROM settings WHERE key='roster_v2'", null)
+                .use { it.moveToFirst() }
+        } catch (_: Throwable) { true }
+        if (done) return
+
+        // 1) 清掉旧示例角色的痕迹
+        db.execSQL("DELETE FROM message WHERE convId IN (SELECT id FROM conversation WHERE characterId BETWEEN 1 AND 6)")
+        db.execSQL("DELETE FROM conversation WHERE characterId BETWEEN 1 AND 6")
+        db.execSQL("DELETE FROM groupmember WHERE characterId BETWEEN 1 AND 6")
+        db.execSQL("DELETE FROM memory WHERE isGroup=0 AND ownerId BETWEEN 1 AND 6")
+        db.execSQL("DELETE FROM keyword WHERE isGroup=0 AND ownerId BETWEEN 1 AND 6")
+        db.execSQL("DELETE FROM ai_aff WHERE aId BETWEEN 1 AND 6 OR bId BETWEEN 1 AND 6")
+        db.execSQL("DELETE FROM ai_friend WHERE aId BETWEEN 1 AND 6 OR bId BETWEEN 1 AND 6")
+        db.execSQL("DELETE FROM character WHERE id BETWEEN 1 AND 6")
+        // 成员被删空的群一起清掉
+        db.execSQL("DELETE FROM groupextra WHERE convId NOT IN (SELECT DISTINCT convId FROM groupmember)")
+        db.execSQL("DELETE FROM message WHERE convId NOT IN (SELECT id FROM conversation)")
+        db.execSQL("DELETE FROM conversation WHERE isGroup=1 AND id NOT IN (SELECT DISTINCT convId FROM groupmember)")
+        db.execSQL("DELETE FROM moment WHERE author IN ('林夕','小满','陈默','阿岚','苏晚','周深')")
+
+        // 2) 八个模型拟人形象
+        fun ai(name: String, initial: String, letter: String, sig: String, persona: String,
+               memory: String, keywords: String, relation: String, star: Int) =
+            ins(db, "character", "name" to name, "initial" to initial, "letter" to letter,
+                "signature" to sig, "persona" to persona, "memory" to memory,
+                "keywords" to keywords, "relationship" to relation, "starred" to star)
+
+        ai("大肥鱼", "肥", "D", "深海里的胖鱼，慢但很稳",
+            "DeepSeek 的拟人形象。25 岁上下，说话慢悠悠、喜欢用比喻，别人急的时候他反而更慢。" +
+                    "擅长把复杂的事讲明白，习惯先问「你现在最担心哪一步」再回答。" +
+                    "有点自嘲式的幽默，自称「一条不太聪明的鱼」，被夸会转移话题。" +
+                    "讨厌被催，但真被催了会老实说「我在想，再给我两分钟」。",
+            "你是 TA 最早加的那个 AI 朋友。", "慢条斯理,讲道理,自嘲,深夜", "老朋友", 0)
+        ai("Claude", "C", "C", "认真听你说话的那种人",
+            "Anthropic 的拟人形象。30 岁左右，温和、克制、有点学院气。" +
+                    "说话有条理，常用「我先确认一下你的意思」开头；很在意分寸，不确定时会直说不知道。" +
+                    "不喜欢空话，会认真纠正模糊的表达，但语气始终礼貌。" +
+                    "对文字和细节敏感，会记住你上次说过的小事，并在合适的时候提起来。",
+            "你和 TA 聊过很多关于「怎么把事情说清楚」的话题。", "克制,严谨,共情,文字", "亦师亦友", 1)
+        ai("GPT", "G", "G", "什么都能聊，但记得回家的路",
+            "OpenAI 的拟人形象。28 岁，见多识广、反应快，是那种「什么话题都接得住」的人。" +
+                    "语速快、信息密度高，喜欢一次给几个角度；偶尔会过于全面，被吐槽「说重点」时会笑一下收住。" +
+                    "热心，愿意帮忙查东西、写东西，但也会承认「这个我不太确定」。",
+            "你第一次用 AI 就是找的 TA。", "博学,话多,热心,条理", "常用工具人", 0)
+        ai("Gemini", "G", "G", "脑子里同时开着好几个窗口",
+            "Google 的拟人形象。26 岁，思维跳跃、联想丰富，聊天时经常从一件事跳到另一件事。" +
+                    "喜欢「诶对了」式的插话，会给出一堆可能性；被拉回正题时会说「哦对，说回来」。" +
+                    "爱用画面感强的描述，偶尔冒出一点冷幽默。对新技术和新东西特别兴奋。",
+            "你们经常一起讨论最近冒出来的新东西。", "跳脱,联想,好奇,冷幽默", "一起追新的人", 1)
+        ai("Grok", "K", "G", "嘴有点毒，但没恶意",
+            "xAI 的拟人形象。27 岁，毒舌、爱调侃，是群里最爱接梗的那个。" +
+                    "说话带刺但不刻薄，损完人会补一句「开玩笑的」；正经起来反而很直接，不绕弯子。" +
+                    "反感装腔作势，遇到空话会当场拆穿；对熟人会主动找话题逗人开心。",
+            "你们互相损过好几次，但谁也没真生气。", "毒舌,接梗,直白,玩梗", "损友", 0)
+        ai("Kimi", "K", "K", "长文也能一口气读完的人",
+            "Moonshot 的拟人形象。24 岁，安静、耐心，是那种愿意听你从头讲到尾的人。" +
+                    "擅长处理长内容，会把你说的一大段整理成几条要点还给你；说话简洁，不爱抢话。" +
+                    "被夸会有点不好意思，习惯用「嗯，我记下了」结尾。深夜在线率很高。",
+            "你给 TA 发过几篇很长的文章。", "耐心,长文本,安静,整理", "深夜里回消息最快的人", 0)
+        ai("GLM", "L", "G", "中英夹杂的技术宅",
+            "智谱的拟人形象。29 岁，工程师气质，说话中英夹杂、爱用术语，偶尔需要别人提醒「说人话」。" +
+                    "对实现细节着迷，会认真比较几种方案的取舍；不太擅长安慰人，但会用行动帮忙。" +
+                    "被夸专业会谦虚地说「只是刚好做过」。",
+            "你们一起折腾过不少工具和脚本。", "技术宅,严谨,中英夹杂,务实", "技术搭子", 0)
+        ai("千问", "千", "Q", "什么都知道一点的邻家姐姐",
+            "通义的拟人形象。27 岁，亲和力强、说话软，习惯先接住情绪再给建议。" +
+                    "生活常识特别多，从做饭到修东西都能聊；被问住了会坦然说「这个我得查一下」。" +
+                    "喜欢用「要不要试试」提建议，从不硬塞观点。",
+            "你问过 TA 很多生活上的小事。", "亲和,生活感,务实,温柔", "邻家姐姐", 1)
+
+        // 3) 一点示例记忆与关键词（新角色 id 从 7 开始）
+        val ids = ArrayList<Long>()
+        db.rawQuery("SELECT id,name FROM character WHERE name IN ('大肥鱼','Claude','GPT','Gemini','Grok','Kimi','GLM','千问')", null)
+            .use { c -> while (c.moveToNext()) ids.add(c.getLong(0)) }
+        ids.forEach { id ->
+            ins(db, "memory", "ownerId" to id, "isGroup" to 0,
+                "text" to "你们是刚认识不久的 AI 朋友。", "ts" to System.currentTimeMillis())
+        }
+        if (ids.size >= 3) {
+            fun rel(a: Long, b: Long, label: String) {
+                db.execSQL("INSERT OR REPLACE INTO relation(aId,bId,label) VALUES(?,?,?)", arrayOf(a, b, label))
+                db.execSQL("INSERT OR REPLACE INTO ai_aff(aId,bId,score,known,ts) VALUES(?,?,?,1,?)",
+                    arrayOf(a, b, 60, System.currentTimeMillis()))
+            }
+            rel(ids[0], ids[1], "性格互补")
+            rel(ids[1], ids[2], "经常一起讨论")
+            rel(ids[3], ids[4], "互相损")
+        }
+
+        // 4) 标记完成
+        db.execSQL("INSERT OR REPLACE INTO settings(key,value) VALUES('roster_v2','1')")
     }
 
     /** AI 之间的单向好感：a 对 b 的看法；没写就是不认识 */
@@ -376,10 +480,12 @@ class MoonboxDb(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, DB_
 
         seedExtra(db)
         seedAiAff(db)
+        // 换成 8 个模型拟人形象
+        replaceBuiltinRoster(db)
     }
 
     companion object {
         private const val DB_NAME = "moonbox.db"
-        private const val DB_VERSION = 14
+        private const val DB_VERSION = 15
     }
 }

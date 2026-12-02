@@ -108,8 +108,28 @@ object LlmClient {
         "你自己掂量", "什么心思都写着", "这句话接得漂亮", "作为一个AI", "作为AI"
     )
 
-    private fun banBlock(): String = buildString {
-        append("\n【绝对禁止的说法】\n")
+    /** 当前时间的自然语言描述，防止 AI 把日期 / 时段说错 */
+    fun clockLine(): String {
+        val cal = java.util.Calendar.getInstance()
+        val week = when (cal.get(java.util.Calendar.DAY_OF_WEEK)) {
+            1 -> "周日"; 2 -> "周一"; 3 -> "周二"; 4 -> "周三"
+            5 -> "周四"; 6 -> "周五"; else -> "周六"
+        }
+        val hour = cal.get(java.util.Calendar.HOUR_OF_DAY)
+        val part = when {
+            hour in 5..8 -> "清晨"; hour in 9..11 -> "上午"; hour == 12 -> "中午"
+            hour in 13..17 -> "下午"; hour in 18..22 -> "晚上"; else -> "深夜"
+        }
+        return String.format(
+            "【当前时间】%d 年 %d 月 %d 日 %s %02d:%02d，%s。说话要符合这个时段：深夜就该困、早上要打招呼，" +
+                    "不要说出与时段时间矛盾的描述；除非对方问，不要主动报时间。",
+            cal.get(java.util.Calendar.YEAR), cal.get(java.util.Calendar.MONTH) + 1,
+            cal.get(java.util.Calendar.DAY_OF_MONTH), week, hour,
+            cal.get(java.util.Calendar.MINUTE), part
+        )
+    }
+
+    private fun banBlock(): String = buildString {        append("\n【绝对禁止的说法】\n")
         append("下面这些是典型的「AI 装深沉」腔调，任何时候都不许出现，也不要改几个字模仿它们的语气：\n")
         append(BANNED.joinToString("、") { "「$it」" })
         append("\n另外禁止：\n")
@@ -159,6 +179,8 @@ object LlmClient {
         append("\n要求：始终以第一人称自然地扮演这个角色，不要解释设定。")
         append("回复要口语化、有生活感，通常 1~3 句，像真的在聊天。不要用括号描述动作（除非角色设定需要）。")
         append(banBlock())
+        append("\n")
+        append(clockLine())
         append(actionBlock(false))
     }
 
@@ -205,6 +227,7 @@ object LlmClient {
         append(BANNED.joinToString("、") { "「$it」" })
         append("\n禁止评价对方说话的语气（稳/轻/重/平/直/响），禁止自称 AI 或助手。\n")
         append("\n严格按以下格式输出，每个角色一行，不要有其它解释：\n姓名：内容")
+        append("\n").append(clockLine()).append("\n")
         append("\n【群聊规则】\n")
         append("1) 先看本轮其他人已经说了什么，接着他们的话聊，不要各说各的；\n")
         append("2) 想跟某个具体的人说话，就在内容里写 @名字（可以是别的角色，也可以是「").append(me).append("」）；\n")

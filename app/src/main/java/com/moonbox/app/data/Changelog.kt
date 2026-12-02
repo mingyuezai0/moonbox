@@ -4,6 +4,28 @@ package com.moonbox.app.data
 object Changelog {
     val entries: List<ChangelogEntry> = listOf(
         ChangelogEntry(
+            version = "v0.2.5",
+            date = "2026-12-02",
+            added = listOf(
+                "内置角色换成 8 个 AI 模型拟人形象：大肥鱼、Claude、GPT、Gemini、Grok、Kimi、GLM、千问",
+                "系统时钟注入：AI 知道现在几点、星期几，不会把时段说错",
+                "同一张图片只存一份（内容哈希去重），节省空间"
+            ),
+            fixed = listOf(
+                "AI 会重复回复同一条消息（4 秒内相同内容直接丢弃）",
+                "AI 不主动点赞评论动态（首次排期从 25~70 分钟缩短到 2~8 分钟）",
+                "AI 之间会重复建同类的群（同成员组合 / 同名群直接跳过）",
+                "键盘弹出时最新一条消息被挡住（输入时自动滚到底）",
+                "「有人@你」看过不消失（进入会话即标记已读）",
+                "好友主页三个点页面布局松散（收紧行高并加分隔线）"
+            ),
+            improved = listOf(
+                "消息左滑引用加了回弹动画",
+                "再次强制打开界面动画开关"
+            )
+        ),
+
+        ChangelogEntry(
             version = "v0.2.4",
             date = "2026-12-02",
             added = listOf(

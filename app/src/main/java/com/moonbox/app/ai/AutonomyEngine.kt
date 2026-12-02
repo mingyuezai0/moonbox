@@ -174,7 +174,8 @@ object AutonomyEngine {
         // 每个人对动态的互动有独立排期（30~90 分钟），不会一波一起上
         val next = repo.nextMomentAct(ch.id)
         if (next <= 0L) {
-            repo.setNextMomentAct(ch.id, now + (25..70).random() * 60_000L)
+            // 首次排期给短一点，这样刚进 App 就能看到有人点赞/评论
+            repo.setNextMomentAct(ch.id, now + (2..8).random() * 60_000L)
             return false
         }
         if (now < next) return false
@@ -357,13 +358,21 @@ object AutonomyEngine {
     private fun doCreateGroup(repo: Repository, ch: Character): Boolean {
         val buddies = repo.aiBuddies(ch.id)
         if (buddies.size < 2) return false
+        val ids2 = (listOf(ch.id) + buddies.take(2)).toSet()
         val myGroups = repo.groupMemberConvs(ch.id)
         val bothInside = myGroups.any { gid ->
             repo.groupMembers(gid).map { it.characterId }.containsAll(buddies.take(2))
         }
         if (bothInside) return false
-
+        // 同样这批人已经在某个群里，就不再建同类的群
+        val sameCrew = myGroups.any { gid ->
+            val ids = repo.groupMembers(gid).map { it.characterId }.toSet()
+            ids == ids2
+        }
+        if (sameCrew) return false
         val name = GROUP_NAMES.random()
+        // 已有同名群（或名字高度相似）也跳过
+        if (repo.conversations().any { it.isGroup && it.peerName == name }) return false
         val ids = (listOf(ch.id) + buddies.take(2)).distinct()
         val gid = repo.createGroup(name, ids)
         repo.groupInfo(gid)?.let { info ->

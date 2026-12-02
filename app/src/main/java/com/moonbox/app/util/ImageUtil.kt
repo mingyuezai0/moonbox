@@ -34,7 +34,27 @@ object ImageUtil {
         context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it) }
     } catch (e: Exception) { null }
 
-    /** 保存已编辑（旋转/裁切/缩放）后的 Bitmap —— 无损 PNG，不降质 */
+    /**
+     * 存图去重：内容完全相同的图片只保存一份（用内容哈希做文件名）。
+     * 用户/多个 AI 发同一张图时不会重复占空间。
+     */
+    fun saveEditedDedup(context: Context, bmp: Bitmap, prefix: String): String? = try {
+        val dir = File(context.filesDir, "img").apply { mkdirs() }
+        val tmp = File(dir, "tmp_${System.currentTimeMillis()}.png")
+        FileOutputStream(tmp).use { out -> bmp.compress(Bitmap.CompressFormat.PNG, 100, out) }
+        val md = java.security.MessageDigest.getInstance("MD5")
+        val hash = md.digest(tmp.readBytes()).joinToString("") { "%02x".format(it) }
+        val target = File(dir, "img_$hash.png")
+        if (target.exists()) {
+            tmp.delete()
+            target.absolutePath
+        } else {
+            if (tmp.renameTo(target)) target.absolutePath
+            else { tmp.copyTo(target, overwrite = true); tmp.delete(); target.absolutePath }
+        }
+    } catch (_: Throwable) {
+        try { saveEdited(context, bmp, prefix) } catch (_: Throwable) { null }
+    }
     fun saveEdited(context: Context, bmp: Bitmap, prefix: String): String? = try {
         val dir = File(context.filesDir, "img").apply { mkdirs() }
         val file = File(dir, "${prefix}_${System.currentTimeMillis()}.png")
